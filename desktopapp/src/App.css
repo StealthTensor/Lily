@@ -201,6 +201,6 @@ html, body, #root {
   transition: transform 0.05s ease-out, opacity 0.2s ease-in-out;
   pointer-events: none;
 }
-.recording .mic-icon {
+.recording .mic-icon { 
   color: #ff3b30;
 }
