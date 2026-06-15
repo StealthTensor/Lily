@@ -15,6 +15,7 @@ A unified AI companion that serves as both a proactive productivity enforcer and
 
 ## Architecture
 
+
 ```mermaid
 graph TD
     subgraph Desktop Client [Tauri / Electron - Wayland]
