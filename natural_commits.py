@@ -110,6 +110,7 @@ def main():
         times = []
         for _ in range(num_commits):
             hour = random.randint(9, 23)
+# Minor tweak: optimize logic
             minute = random.randint(0, 59)
             second = random.randint(0, 59)
             times.append(current_date.replace(hour=hour, minute=minute, second=second))
