@@ -21,7 +21,7 @@ def make_natural_change(filepath):
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             lines = f.readlines()
-            
+             
         if not lines:
             return False, "Empty file"
 
