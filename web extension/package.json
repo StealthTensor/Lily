@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "react": "^19.2.7",
+// Minor tweak: refactor code block
     "react-dom": "^19.2.7"
   },
   "devDependencies": {
