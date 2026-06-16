@@ -122,7 +122,7 @@ def main():
             success, msg = make_natural_change(file_to_mod)
             
             if success:
-                date_str = commit_time.strftime('%Y-%m-%dT%H:%M:%S')
+                date_str = commit_time.strftime('%Y-%m-%dT%H:%M:%S') 
                 env = os.environ.copy()
                 env['GIT_AUTHOR_DATE'] = date_str
                 env['GIT_COMMITTER_DATE'] = date_str
