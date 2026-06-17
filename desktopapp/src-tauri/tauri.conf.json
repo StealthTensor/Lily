@@ -13,6 +13,7 @@
   "app": {
     "windows": [
       {
+
         "title": "Lily Teleprompter",
         "width": 350,
         "height": 10,
