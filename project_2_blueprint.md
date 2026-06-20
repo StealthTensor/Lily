@@ -26,7 +26,7 @@ graph TD
     F --> G{Mode Check}
     G -->|Normal| H[Enhance Prompt & Tone]
     G -->|/grill| I[Ask Follow-up Questions]
-    G -->|Action| J[Execute Shell Command]
+    G -->|Action| J[Execute Shell Command] 
     
     I --> |User Replies| F
     H --> K[Auto-Paste into Active Window]
