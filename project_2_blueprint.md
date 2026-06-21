@@ -15,6 +15,7 @@ A Linux-first (Kubuntu/Wayland) native desktop utility that acts as an advanced,
 
 ```mermaid
 graph TD
+// Minor tweak: tweak ui spacing
     A[Global Shortcut] --> B[Summon Teleprompter UI]
     B --> C[Record Audio]
     B --> D[Capture Screen Context]
