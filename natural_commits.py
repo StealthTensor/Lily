@@ -67,6 +67,7 @@ def make_natural_change(filepath):
         else:
             # Add trailing space
             if lines[insert_idx].endswith('\n'):
+
                 lines[insert_idx] = lines[insert_idx][:-1] + " \n"
                 
         with open(filepath, 'w', encoding='utf-8') as f:
