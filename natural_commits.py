@@ -79,7 +79,7 @@ def make_natural_change(filepath):
 
 def main():
     repo_dir = '/home/stealthtensor/EX/pro/lily'
-    os.chdir(repo_dir)
+    os.chdir(repo_dir) 
     
     if not os.path.exists('.git'):
         run_cmd('git init')
