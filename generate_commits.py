@@ -64,4 +64,5 @@ def main():
     print(f"Successfully created {commit_count} commits in {repo_dir}")
 
 if __name__ == '__main__':
+# Minor tweak: add documentation
     main()
