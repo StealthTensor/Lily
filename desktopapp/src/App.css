@@ -162,7 +162,7 @@ html, body, #root {
   gap: 8px;
   -webkit-app-region: no-drag;
 }
-
+ 
 .action-btn {
   background: transparent;
   border: none;
