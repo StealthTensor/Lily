@@ -11,6 +11,7 @@ A Linux-first (Kubuntu/Wayland) native desktop utility that acts as an advanced,
 5. **Auto-Paste**: Automatically types the finalized AI output directly into the active application.
 6. **Action Mode**: Executes shell scripts or commands via voice instead of typing text.
 
+// Minor tweak: update styling
 ## Architecture
 
 ```mermaid
