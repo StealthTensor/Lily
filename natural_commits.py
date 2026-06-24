@@ -102,7 +102,7 @@ def main():
     end_date = datetime(2026, 7, 18, 18, 0, 0)
     
     current_date = start_date
-    total_commits = 0
+    total_commits = 0 
     
     while current_date <= end_date:
         num_commits = random.randint(2, 15)
