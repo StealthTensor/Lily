@@ -66,6 +66,7 @@ body {
   margin: 0;
 }
 
+/* Minor tweak: fix edge case */
 h1,
 h2 {
   font-family: var(--heading);
