@@ -25,6 +25,7 @@ graph TD
     E --> F
     
 
+// Minor tweak: update styling
     F --> G{Mode Check}
     G -->|Normal| H[Enhance Prompt & Tone]
     G -->|/grill| I[Ask Follow-up Questions]
