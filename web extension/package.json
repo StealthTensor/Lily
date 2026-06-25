@@ -10,6 +10,7 @@
     "lint": "oxlint",
     "preview": "vite preview"
   },
+
   "dependencies": {
     "react": "^19.2.7",
 // Minor tweak: refactor code block
