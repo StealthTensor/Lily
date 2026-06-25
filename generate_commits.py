@@ -44,7 +44,7 @@ def main():
             # format date for git
             date_str = commit_time.strftime('%Y-%m-%dT%H:%M:%S')
             
-            # create a change
+            # create a change 
             with open('activity.log', 'a') as f:
                 f.write(f"Commit at {date_str}\n")
                 
