@@ -1,4 +1,5 @@
 {
+// Minor tweak: cleanup formatting
 
   "name": "web-extension",
   "private": true,
