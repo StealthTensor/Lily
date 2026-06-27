@@ -11,6 +11,7 @@
     "lint": "oxlint",
     "preview": "vite preview"
   },
+// Minor tweak: cleanup formatting
 
   "dependencies": {
     "react": "^19.2.7",
