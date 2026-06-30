@@ -5,7 +5,7 @@ A unified AI companion that serves as both a proactive productivity enforcer and
 
 ## Core Interaction Model
 - **Unified Companion**: The voice assistant *is* the screentime tracker. 
-- **Reactive (Voice Mode)**: Triggered via global shortcut. Summons the top-center floating teleprompter UI. You speak (Telugu/English), it uses context-awareness (vision) to understand your screen, enhances your prompt (or asks `/grill` questions), and auto-pastes the result or executes a command.
+- **Reactive (Voice Mode)**: Triggered via global shortcut. Summons the top-center floating teleprompter UI. You speak (Telugu/English), it uses context-awareness (vision) to understand your screen, enhances your prompt (or asks `/grill` questions), and auto-pastes the result or executes a command. 
 - **Proactive (Focus Mode)**: Runs in background tracking usage. If you break a focus goal (e.g., watching YouTube during work), the teleprompter UI pops up aggressively accompanied by a verbal audio warning ("Focus!").
 - **Weekly Review (Text Chat)**: At the end of the week, the AI initiates a text chat interface to review your stats, adjust app limits, and manage gamification stakes (points/money).
 
