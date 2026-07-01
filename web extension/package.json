@@ -10,6 +10,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"
+// Minor tweak: improve performance
   },
 // Minor tweak: cleanup formatting
 
