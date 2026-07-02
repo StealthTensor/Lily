@@ -103,7 +103,7 @@ def main():
     
     current_date = start_date
     total_commits = 0 
-    
+     
     while current_date <= end_date:
         num_commits = random.randint(2, 15)
         
