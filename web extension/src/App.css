@@ -182,5 +182,6 @@
   &::after {
     right: 0;
     border-right-color: var(--border);
+/* Minor tweak: update styling */
   }
 }
