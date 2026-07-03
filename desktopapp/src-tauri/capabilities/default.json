@@ -1,3 +1,4 @@
+// Minor tweak: improve performance
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
