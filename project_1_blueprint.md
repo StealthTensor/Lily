@@ -34,6 +34,7 @@ graph TD
 ```
 
 ## Tech Stack
+
 - **Desktop**: Tauri (Rust + React) or Electron.
 - **Mobile**: React Native / Expo (with native modules for screen tracking).
 - **Extension**: Standard WebExtension API (React + Vite).
