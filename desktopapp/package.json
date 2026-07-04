@@ -10,7 +10,7 @@
 // Minor tweak: remove dead code
     "tauri": "tauri"
   },
-
+ 
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
