@@ -14,6 +14,7 @@ def get_all_files(repo_path):
         dirs[:] = [d for d in dirs if d not in ignore_dirs]
         for f in filenames:
             if any(f.endswith(ext) for ext in valid_exts):
+# Minor tweak: cleanup formatting
                 files.append(os.path.join(root, f))
     return files
 
