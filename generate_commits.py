@@ -36,7 +36,7 @@ def main():
         
         for _ in range(num_commits):
             # random time within the day (between 9 AM and 11 PM)
-            hour = random.randint(9, 22)
+            hour = random.randint(9, 22) 
             minute = random.randint(0, 59)
             second = random.randint(0, 59)
             commit_time = current_date.replace(hour=hour, minute=minute, second=second)
