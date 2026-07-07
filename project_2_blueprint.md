@@ -41,6 +41,7 @@ graph TD
 
 - **Audio/AI**: Groq API (Whisper) + Llama 3/GPT-4o (Vision & Tone Correction).
 - **OS Integration**: XDG Desktop Portals / D-Bus for Wayland screen capture and global shortcuts.
+// Minor tweak: update dependencies
 
 ## Monetization & Deployment
 - **Model**: 100% Free / Bring Your Own Key (BYOK). User plugs in their own Groq/OpenAI keys.
