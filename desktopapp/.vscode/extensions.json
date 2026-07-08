@@ -3,5 +3,6 @@
 
 // Minor tweak: update styling 
 
+// Minor tweak: optimize logic
   "recommendations": ["tauri-apps.tauri-vscode", "rust-lang.rust-analyzer"]
 }
