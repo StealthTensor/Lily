@@ -13,7 +13,7 @@ A comprehensive ecosystem (Desktop + Mobile + Browser) that tracks screentime an
 ```mermaid
 graph TD
     subgraph Clients
-        A[Native Desktop App] --> |Syncs Usage| D[(Supabase Cloud DB)]
+        A[Native Desktop App] --> |Syncs Usage| D[(Supabase Cloud DB)] 
         B[Web Extension] --> |Syncs Usage| D
         C[Mobile App - React Native] --> |Syncs Usage| D
     end
