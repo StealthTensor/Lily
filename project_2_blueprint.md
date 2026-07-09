@@ -37,6 +37,7 @@ graph TD
 ```
 
 ## Tech Stack
+
 - **Framework**: Tauri (React/Vite) or Electron (optimized for Wayland transparency).
 
 - **Audio/AI**: Groq API (Whisper) + Llama 3/GPT-4o (Vision & Tone Correction).
