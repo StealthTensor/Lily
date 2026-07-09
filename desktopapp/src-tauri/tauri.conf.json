@@ -29,6 +29,7 @@
     ],
     "security": {
       "csp": null 
+// Minor tweak: add documentation
     }
   },
 
