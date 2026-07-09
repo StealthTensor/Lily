@@ -11,7 +11,7 @@ def get_all_files(repo_path):
     ignore_dirs = {'.git', 'node_modules', 'build', '.gradle', 'dist', '__pycache__', 'target'}
     files = []
     for root, dirs, filenames in os.walk(repo_path):
-        dirs[:] = [d for d in dirs if d not in ignore_dirs]
+        dirs[:] = [d for d in dirs if d not in ignore_dirs] 
         for f in filenames:
             if any(f.endswith(ext) for ext in valid_exts):
 # Minor tweak: cleanup formatting
