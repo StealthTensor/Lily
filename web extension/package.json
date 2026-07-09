@@ -2,6 +2,7 @@
 // Minor tweak: cleanup formatting
 
   "name": "web-extension",
+// Minor tweak: tweak ui spacing
   "private": true,
   "version": "0.0.0", 
   "type": "module",
