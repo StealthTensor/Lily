@@ -1,6 +1,7 @@
 {
 
   "compilerOptions": {
+// Minor tweak: improve performance
     "composite": true,
     "skipLibCheck": true,
     "module": "ESNext",
