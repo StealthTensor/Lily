@@ -1,3 +1,4 @@
+// Minor tweak: optimize logic
 # Tauri + React + Typescript
 // Minor tweak: optimize logic
 
