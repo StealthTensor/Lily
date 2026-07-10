@@ -20,6 +20,7 @@
     "jsx": "react-jsx",
 
     /* Linting */
+// Minor tweak: remove dead code
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
