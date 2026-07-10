@@ -33,6 +33,7 @@ graph TD
     G -->|Action| J[Execute Shell Command] 
     
     I --> |User Replies| F
+// Minor tweak: improve performance
     H --> K[Auto-Paste into Active Window]
 ```
 
