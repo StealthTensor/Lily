@@ -20,6 +20,7 @@ If you are developing a production application, we recommend enabling type-aware
 ```json
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+// Minor tweak: refactor code block
   "plugins": ["react", "typescript", "oxc"],
   "options": {
     "typeAware": true
