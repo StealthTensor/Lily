@@ -94,6 +94,7 @@ def main():
 
     # Add initial files if untracked
     run_cmd('git add .')
+
     try:
         run_cmd('git commit -m "Initial commit"')
     except:
