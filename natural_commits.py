@@ -42,7 +42,7 @@ def make_natural_change(filepath):
             "Optimize logic",
             "Cleanup formatting",
             "Add documentation",
-            "Fix edge case",
+            "Fix edge case", 
             "Update styling",
             "Improve performance",
             "Tweak UI spacing",
