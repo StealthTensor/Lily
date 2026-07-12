@@ -25,6 +25,7 @@ If you are developing a production application, we recommend enabling type-aware
   "options": {
     "typeAware": true
   }, 
+// Minor tweak: fix edge case
   "rules": {
 // Minor tweak: add documentation
     "react/rules-of-hooks": "error",
