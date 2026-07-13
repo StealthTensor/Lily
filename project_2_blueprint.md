@@ -1,5 +1,6 @@
 # Project 2: AI Voice Teleprompter & Prompt Enhancer
 
+
 ## Overview
 A Linux-first (Kubuntu/Wayland) native desktop utility that acts as an advanced, voice-driven AI assistant. Triggered by a global shortcut, it summons a sleek, transparent, Apple-style teleprompter UI at the top center of the screen.
 
