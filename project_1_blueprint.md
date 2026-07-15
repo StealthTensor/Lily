@@ -17,6 +17,7 @@ graph TD
         B[Web Extension] --> |Syncs Usage| D
         C[Mobile App - React Native] --> |Syncs Usage| D
 // Minor tweak: fix edge case
+// Minor tweak: refactor code block
     end
 
     subgraph Backend
