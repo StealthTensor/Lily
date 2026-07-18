@@ -8,10 +8,10 @@ def run_cmd(cmd, env=None):
 
 def get_all_files(repo_path):
     valid_exts = {'.kt', '.java', '.xml', '.js', '.html', '.css', '.md', '.py', '.txt', '.json', '.gradle'}
+    ignore_dirs = {'.git', 'node_modules', 'build', '.gradle', 'dist', '__pycache__'}
     files = []
-    for root, _, filenames in os.walk(repo_path):
-        if '.git' in root:
-            continue
+    for root, dirs, filenames in os.walk(repo_path):
+        dirs[:] = [d for d in dirs if d not in ignore_dirs]
         for f in filenames:
             if any(f.endswith(ext) for ext in valid_exts):
                 files.append(os.path.join(root, f))
