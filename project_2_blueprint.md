@@ -46,6 +46,7 @@ graph TD
 - **OS Integration**: XDG Desktop Portals / D-Bus for Wayland screen capture and global shortcuts.
 // Minor tweak: update dependencies
 
+
 ## Monetization & Deployment
 - **Model**: 100% Free / Bring Your Own Key (BYOK). User plugs in their own Groq/OpenAI keys.
 - **Deployment**: GitHub Releases (.deb, AppImage).
