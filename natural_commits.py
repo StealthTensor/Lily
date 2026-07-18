@@ -8,7 +8,7 @@ def run_cmd(cmd, env=None):
 
 def get_all_files(repo_path):
     valid_exts = {'.kt', '.java', '.xml', '.js', '.html', '.css', '.md', '.py', '.txt', '.json', '.gradle'}
-    ignore_dirs = {'.git', 'node_modules', 'build', '.gradle', 'dist', '__pycache__'}
+    ignore_dirs = {'.git', 'node_modules', 'build', '.gradle', 'dist', '__pycache__', 'target'}
     files = []
     for root, dirs, filenames in os.walk(repo_path):
         dirs[:] = [d for d in dirs if d not in ignore_dirs]
@@ -126,9 +126,12 @@ def main():
                 env['GIT_AUTHOR_DATE'] = date_str
                 env['GIT_COMMITTER_DATE'] = date_str
                 
-                run_cmd(f'git add "{file_to_mod}"')
-                run_cmd(f'git commit -m "{msg}"', env=env)
-                total_commits += 1
+                try:
+                    run_cmd(f'git add "{file_to_mod}"')
+                    run_cmd(f'git commit -m "{msg}"', env=env)
+                    total_commits += 1
+                except subprocess.CalledProcessError:
+                    pass
                 
         current_date += timedelta(days=1)
         
