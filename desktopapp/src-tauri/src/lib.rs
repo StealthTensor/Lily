@@ -1,7 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 
-#[cfg(target_os = "linux")]
-use tauri::{Manager, Emitter};
+use tauri::Emitter;
 #[cfg(target_os = "linux")]
 use gtk_layer_shell::{Edge, Layer, LayerShell};
 #[cfg(target_os = "linux")]
@@ -14,6 +13,9 @@ mod paste;
 mod settings;
 #[cfg(target_os = "linux")]
 mod shortcut;
+mod store;
+#[cfg(target_os = "linux")]
+mod tracker;
 
 use settings::Preferences;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -117,6 +119,20 @@ async fn deliver_result<R: Runtime>(
     }
 }
 
+/// Screentime per application over the last `hours` hours, busiest first.
+#[tauri::command]
+fn usage_totals<R: Runtime>(
+    app: AppHandle<R>,
+    hours: i64,
+) -> Result<Vec<store::AppTotal>, String> {
+    use tauri::Manager;
+
+    let now = chrono::Local::now().timestamp();
+    let from = now - hours.max(1) * 3600;
+    app.state::<std::sync::Arc<store::Store>>()
+        .totals_between(from, now)
+}
+
 /// Transcribes a finished recording and applies /grill or /cmd if the dictation
 /// started with one. The recording is deleted afterwards either way, so audio
 /// does not accumulate on disk.
@@ -154,6 +170,7 @@ pub fn run() {
             set_preferences,
             process_recording,
             deliver_result,
+            usage_totals,
             audio::commands::start_recording,
             audio::commands::stop_recording
         ])
@@ -163,6 +180,60 @@ pub fn run() {
             toggle_overlay(app);
         }))
         .setup(|app| {
+            use tauri::Manager;
+
+            let db_path = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("no app data dir: {e}"))?
+                .join("usage.db");
+            let usage_store = std::sync::Arc::new(store::Store::open(&db_path)?);
+            app.manage(usage_store.clone());
+
+            #[cfg(target_os = "linux")]
+            {
+                // Tracking is a background concern: if KWin scripting is
+                // unavailable the rest of the app must still work.
+                let tracker = std::sync::Arc::new(tracker::Tracker::new(usage_store));
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    match tracker::start(tracker.clone()).await {
+                        Ok(connection) => {
+                            // Both the connection and the tracker have to stay
+                            // alive for the process lifetime, so they are parked
+                            // in managed state rather than dropped here.
+                            handle.manage(connection);
+                            handle.manage(tracker);
+                        }
+                        Err(err) => eprintln!("lily: screentime tracking disabled ({err})"),
+                    }
+                });
+            }
+
+            #[cfg(target_os = "linux")]
+            {
+                // Tauri does not raise RunEvent::Exit for SIGTERM or SIGINT, so
+                // without this a `kill` or a Ctrl-C leaves the KWin script
+                // loaded and loses the interval in progress.
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    use tokio::signal::unix::{signal, SignalKind};
+
+                    let (Ok(mut term), Ok(mut int)) = (
+                        signal(SignalKind::terminate()),
+                        signal(SignalKind::interrupt()),
+                    ) else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = term.recv() => {}
+                        _ = int.recv() => {}
+                    }
+                    shutdown(&handle);
+                    std::process::exit(0);
+                });
+            }
+
             #[cfg(target_os = "linux")]
             {
                 // Ask the compositor for a real global shortcut. If the portal
@@ -214,6 +285,32 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                shutdown(_handle);
+            }
+        });
 }
+
+/// Releases everything that outlives the process if left alone.
+///
+/// Runs from two paths, a normal quit and a signal, and must therefore be safe
+/// to call more than once.
+#[cfg(target_os = "linux")]
+fn shutdown<R: Runtime>(handle: &AppHandle<R>) {
+    use tauri::Manager;
+
+    // Write out the interval in progress, otherwise the last stretch of usage
+    // before quitting is lost.
+    if let Some(tracker) = handle.try_state::<std::sync::Arc<tracker::Tracker>>() {
+        tracker.flush();
+    }
+    // Remove the script from KWin. Left behind, it keeps calling a D-Bus name
+    // that no longer exists on every focus change until the session ends.
+    tracker::stop_blocking();
+}
+
+#[cfg(not(target_os = "linux"))]
+fn shutdown<R: Runtime>(_handle: &AppHandle<R>) {}

@@ -1,0 +1,215 @@
+//! Screentime tracking on KDE Plasma Wayland.
+//!
+//! A Wayland client cannot ask which window has focus, so this runs a small
+//! script inside KWin itself (see assets/kwin-tracker.js). The script watches
+//! focus changes and calls back into the D-Bus service defined here, which
+//! turns the stream of focus events into closed usage intervals.
+//!
+//! Time while the session is locked is discarded: leaving a video paused on
+//! screen overnight should not read as eight hours of usage.
+
+use crate::store::Store;
+use std::sync::{Arc, Mutex};
+use zbus::{connection, interface};
+
+const KWIN_SERVICE: &str = "org.kde.KWin";
+const KWIN_SCRIPTING_PATH: &str = "/Scripting";
+const KWIN_SCRIPTING_IFACE: &str = "org.kde.kwin.Scripting";
+const SCRIPT_NAME: &str = "lily-tracker";
+
+pub const DBUS_SERVICE: &str = "com.stealthtensor.Lily";
+pub const DBUS_PATH: &str = "/Tracker";
+
+const SCRIPT_SOURCE: &str = include_str!("../assets/kwin-tracker.js");
+
+fn now() -> i64 {
+    chrono::Local::now().timestamp()
+}
+
+/// The interval currently being accumulated.
+struct Current {
+    app: String,
+    title: String,
+    started_at: i64,
+}
+
+pub struct Tracker {
+    store: Arc<Store>,
+    current: Mutex<Option<Current>>,
+}
+
+impl Tracker {
+    pub fn new(store: Arc<Store>) -> Self {
+        Self {
+            store,
+            current: Mutex::new(None),
+        }
+    }
+
+    /// Closes the interval in progress and starts a new one. An empty `app`
+    /// closes the current interval without opening another, which is what the
+    /// script sends when focus leaves every window or the session locks.
+    pub fn switch_to(&self, app: &str, title: &str) {
+        let at = now();
+        let Ok(mut current) = self.current.lock() else {
+            return;
+        };
+
+        if let Some(previous) = current.take() {
+            // A failed write must not stop tracking; the next interval should
+            // still be recorded.
+            if let Err(err) = self
+                .store
+                .record(&previous.app, &previous.title, previous.started_at, at)
+            {
+                eprintln!("lily: could not record usage: {err}");
+            }
+        }
+
+        if !app.is_empty() {
+            *current = Some(Current {
+                app: app.to_string(),
+                title: title.to_string(),
+                started_at: at,
+            });
+        }
+    }
+
+    /// Writes out the interval in progress, for shutdown.
+    pub fn flush(&self) {
+        self.switch_to("", "");
+    }
+}
+
+/// D-Bus surface the KWin script calls into.
+struct TrackerService {
+    tracker: Arc<Tracker>,
+}
+
+#[interface(name = "com.stealthtensor.Lily.Tracker")]
+impl TrackerService {
+    fn active_window_changed(&self, app: String, title: String) {
+        self.tracker.switch_to(&app, &title);
+    }
+}
+
+/// Publishes the D-Bus service and injects the script into KWin.
+///
+/// Returns the connection, which must be held for as long as tracking should
+/// continue: dropping it removes the service and the script's calls start
+/// failing.
+pub async fn start(tracker: Arc<Tracker>) -> Result<zbus::Connection, String> {
+    let connection = connection::Builder::session()
+        .map_err(|e| format!("no session bus: {e}"))?
+        .name(DBUS_SERVICE)
+        .map_err(|e| format!("could not claim {DBUS_SERVICE}: {e}"))?
+        .serve_at(DBUS_PATH, TrackerService { tracker })
+        .map_err(|e| format!("could not serve {DBUS_PATH}: {e}"))?
+        .build()
+        .await
+        .map_err(|e| format!("could not start D-Bus service: {e}"))?;
+
+    install_kwin_script(&connection).await?;
+    Ok(connection)
+}
+
+/// KWin's loadScript takes a path, not source, so the script is written out
+/// next to the app's data first. Reloading over a previous copy is why the old
+/// one is unloaded before loading again -- otherwise a restart leaves two
+/// copies running and every interval is recorded twice.
+async fn install_kwin_script(connection: &zbus::Connection) -> Result<(), String> {
+    let script_path = std::env::temp_dir().join("lily-kwin-tracker.js");
+    std::fs::write(&script_path, SCRIPT_SOURCE)
+        .map_err(|e| format!("could not write KWin script: {e}"))?;
+
+    let proxy = zbus::Proxy::new(
+        connection,
+        KWIN_SERVICE,
+        KWIN_SCRIPTING_PATH,
+        KWIN_SCRIPTING_IFACE,
+    )
+    .await
+    .map_err(|e| format!("KWin scripting unavailable: {e}"))?;
+
+    let _: Result<bool, _> = proxy.call("unloadScript", &(SCRIPT_NAME)).await;
+
+    let path = script_path.to_string_lossy().to_string();
+    let _: i32 = proxy
+        .call("loadScript", &(path.as_str(), SCRIPT_NAME))
+        .await
+        .map_err(|e| format!("could not load KWin script: {e}"))?;
+
+    proxy
+        .call::<_, _, ()>("start", &())
+        .await
+        .map_err(|e| format!("could not start KWin script: {e}"))?;
+
+    Ok(())
+}
+
+/// Removes the script from KWin. Without this the script keeps running after
+/// Lily exits and calls into a D-Bus name that no longer exists on every focus
+/// change, logging an error each time until the session ends.
+///
+/// This deliberately opens its own blocking connection rather than reusing the
+/// tracker's. It runs during shutdown, by which point the async executor
+/// driving that connection is no longer being polled, so an await on it never
+/// completes and the unload is silently skipped.
+pub fn stop_blocking() {
+    // zbus::blocking drives its own runtime internally, which panics if the
+    // calling thread is already driving one. Shutdown reaches this from a tokio
+    // worker via the signal handler, so the work is handed to a plain thread.
+    let _ = std::thread::spawn(|| {
+        let Ok(connection) = zbus::blocking::Connection::session() else {
+            return;
+        };
+        let Ok(proxy) = zbus::blocking::Proxy::new(
+            &connection,
+            KWIN_SERVICE,
+            KWIN_SCRIPTING_PATH,
+            KWIN_SCRIPTING_IFACE,
+        ) else {
+            return;
+        };
+        if let Err(err) = proxy.call::<_, _, bool>("unloadScript", &(SCRIPT_NAME)) {
+            eprintln!("lily: could not unload KWin script: {err}");
+        }
+    })
+    .join();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tracker() -> (Arc<Tracker>, Arc<Store>) {
+        let path = std::env::temp_dir().join(format!(
+            "lily-tracker-test-{}-{:?}.db",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let store = Arc::new(Store::open(&path).expect("open store"));
+        (Arc::new(Tracker::new(store.clone())), store)
+    }
+
+    #[test]
+    fn does_not_record_until_an_interval_closes() {
+        let (tracker, store) = tracker();
+        tracker.switch_to("firefox", "docs");
+        assert!(
+            store.totals_between(0, i64::MAX).unwrap().is_empty(),
+            "an open interval should not be recorded yet"
+        );
+    }
+
+    #[test]
+    fn empty_app_closes_the_interval_without_opening_another() {
+        let (tracker, _store) = tracker();
+        tracker.switch_to("firefox", "docs");
+        tracker.switch_to("", "");
+        // A second close must be a no-op rather than recording a second row.
+        tracker.switch_to("", "");
+        assert!(tracker.current.lock().unwrap().is_none());
+    }
+}
