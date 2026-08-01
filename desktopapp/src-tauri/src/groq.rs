@@ -124,6 +124,8 @@ pub enum Mode {
     /// Turn the dictation into a shell command. The result is only ever
     /// proposed to the user; nothing is executed without confirmation.
     Run,
+    /// Answer a question about what is currently on screen.
+    See,
 }
 
 impl Mode {
@@ -136,6 +138,7 @@ impl Mode {
         const GRILL: [&str; 3] = ["/grill", "slash grill", "/ grill"];
         const COMMAND: [&str; 4] = ["/cmd", "slash cmd", "/ cmd", "slash command"];
         const RUN: [&str; 3] = ["/run", "slash run", "/ run"];
+        const SEE: [&str; 3] = ["/see", "slash see", "/ see"];
 
         for prefix in GRILL {
             if lower.starts_with(prefix) {
@@ -150,6 +153,11 @@ impl Mode {
         for prefix in RUN {
             if lower.starts_with(prefix) {
                 return Some((Mode::Run, strip(trimmed, prefix.len())));
+            }
+        }
+        for prefix in SEE {
+            if lower.starts_with(prefix) {
+                return Some((Mode::See, strip(trimmed, prefix.len())));
             }
         }
         None
@@ -182,6 +190,8 @@ impl Mode {
                  followed by the text to apply it to. Carry out the instruction. \
                  Output ONLY the resulting text, with no preamble or commentary.{tone_line}\n\n{text}"
             ),
+            // Never reaches the text model; handled by the vision path.
+            Mode::See => text.to_string(),
             Mode::Run => format!(
                 "Translate the following request into a single POSIX shell command \
                  for a Linux desktop. Output ONLY the command, on one line, with no \
@@ -216,6 +226,51 @@ pub async fn enhance(
         .send()
         .await
         .map_err(|e| format!("enhancement request failed: {e}"))?;
+
+    let body = read_body_or_error(response).await?;
+    let parsed: ChatResponse =
+        serde_json::from_str(&body).map_err(|e| format!("unexpected reply: {e}"))?;
+
+    parsed
+        .choices
+        .into_iter()
+        .next()
+        .map(|c| c.message.content.trim().to_string())
+        .ok_or_else(|| "Groq returned no choices".to_string())
+}
+
+/// Groq's vision model. Separate from the text model because the chat model the
+/// user picks for rewrites may not accept images at all.
+const VISION_MODEL: &str = "qwen/qwen3.6-27b";
+
+/// Answers a question about what is on screen.
+pub async fn see(api_key: &str, question: &str, image_data_url: &str) -> Result<String, String> {
+    let question = if question.trim().is_empty() {
+        "Describe what is on screen, briefly."
+    } else {
+        question
+    };
+
+    let response = client()?
+        .post(CHAT_URL)
+        .bearer_auth(api_key)
+        .json(&serde_json::json!({
+            "model": VISION_MODEL,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    { "type": "text", "text": format!(
+                        "{question}\n\nAnswer in at most three sentences. \
+                         No preamble, no restating the question."
+                    ) },
+                    { "type": "image_url", "image_url": { "url": image_data_url } },
+                ],
+            }],
+            "temperature": 0.3,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("vision request failed: {e}"))?;
 
     let body = read_body_or_error(response).await?;
     let parsed: ChatResponse =

@@ -19,6 +19,8 @@ mod shell;
 mod shortcut;
 mod store;
 #[cfg(target_os = "linux")]
+mod vision;
+#[cfg(target_os = "linux")]
 mod tracker;
 
 use settings::Preferences;
@@ -284,6 +286,21 @@ async fn process_recording<R: Runtime>(
                 seed: None,
             });
         };
+
+        // /see needs a picture of the screen, which only the portal can give
+        // us, and only with the user's approval each time.
+        #[cfg(target_os = "linux")]
+        if mode == groq::Mode::See {
+            eprintln!("lily: requesting screen capture");
+            let image = vision::capture_as_data_url().await?;
+            let answer = groq::see(&key, &body, &image).await?;
+            return Ok(Dictation {
+                text: answer,
+                needs_approval: false,
+                question: None,
+                seed: None,
+            });
+        }
 
         // /grill is a conversation, not a single rewrite: it comes back with a
         // question for the user rather than finished text.

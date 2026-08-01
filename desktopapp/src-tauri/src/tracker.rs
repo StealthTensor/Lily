@@ -287,10 +287,18 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let store = Arc::new(Store::open(&path).expect("open store"));
 
-        // Two hours of prior use today, against a one hour budget.
+        // A short stretch of use, inside today whatever the hour, against a
+        // zero-minute budget.
+        //
+        // The budget resets at local midnight, so a test that banked two hours
+        // "earlier today" against a one-hour limit passed during the day and
+        // failed just after midnight, when almost none of that window still
+        // counted as today. A zero limit makes the assertion independent of the
+        // wall clock; the size of the daily total is covered by the focus
+        // module's own tests.
         let now = now();
         store
-            .record("youtube-music", "album", now - 7200, now - 10)
+            .record("youtube-music", "album", now - 5, now - 1)
             .unwrap();
 
         let warnings = Arc::new(AtomicUsize::new(0));
@@ -299,7 +307,7 @@ mod tests {
             settings: Box::new(|| FocusSettings {
                 enabled: true,
                 distraction_apps: vec!["youtube".into()],
-                daily_limit_minutes: 60,
+                daily_limit_minutes: 0,
             }),
             on_warning: Box::new(move |_| {
                 counter.fetch_add(1, Ordering::SeqCst);
