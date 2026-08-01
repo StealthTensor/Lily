@@ -42,6 +42,7 @@ type Dictation = {
 type Turn = { question: string; answer: string };
 type Grill = { seed: string; question: string; history: Turn[] };
 type Review = { summary: string; suggested_limit_minutes: number };
+type Score = { days_under: number; days_over: number; streak: number; points: number };
 
 // Whisper auto-detects when no language is sent, which is the right default for
 // anyone who mixes languages mid-sentence. Naming one improves accuracy when
@@ -85,6 +86,7 @@ function App() {
   const [proposal, setProposal] = useState<string | null>(null);
   const [review, setReview] = useState<Review | 'loading' | null>(null);
   const [grill, setGrill] = useState<Grill | null>(null);
+  const [score, setScore] = useState<Score | null>(null);
 
   const hideTimeoutRef = useRef<number | null>(null);
   const warningTimeoutRef = useRef<number | null>(null);
@@ -226,6 +228,8 @@ function App() {
     setPanel('stats');
     setTotals(null);
     setReview(null);
+    // Only meaningful once focus mode is on and has something to measure.
+    invoke<Score>('focus_score').then(setScore).catch(() => setScore(null));
     try {
       const rows = await invoke<AppTotal[]>('usage_totals', { hours: STATS_WINDOW_HOURS });
       setTotals(rows);
@@ -517,7 +521,20 @@ function App() {
               ) : totals.length === 0 ? (
                 <span className="muted">Nothing tracked yet today</span>
               ) : (
-                totals.slice(0, TOP_APPS_SHOWN).map((row, i) => {
+                <>
+                {prefs?.focus.enabled && score && (
+                  <div className="scoreline">
+                    <span>
+                      {score.streak > 0
+                        ? `${score.streak}-day streak`
+                        : 'Streak broken today'}
+                    </span>
+                    <span className="muted">
+                      {score.points} pts · {score.days_over} over in 7 days
+                    </span>
+                  </div>
+                )}
+                {totals.slice(0, TOP_APPS_SHOWN).map((row, i) => {
                   const longest = totals[0].seconds || 1;
                   return (
                     <div
@@ -535,7 +552,8 @@ function App() {
                       <span className="stat__value">{formatDuration(row.seconds)}</span>
                     </div>
                   );
-                })
+                })}
+                </>
               )}
             </div>
           ) : grill ? (

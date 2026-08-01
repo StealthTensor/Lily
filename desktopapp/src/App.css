@@ -729,3 +729,16 @@ body,
     animation: none;
   }
 }
+
+.scoreline {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 4px;
+  margin-bottom: 2px;
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: var(--text);
+  animation: rise var(--normal) var(--ease) backwards;
+}

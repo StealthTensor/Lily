@@ -55,6 +55,57 @@ pub struct Warning {
     pub message: String,
 }
 
+/// How the user has done against their budget lately.
+///
+/// Derived from the recorded usage every time it is asked for, rather than
+/// kept as a running total. A stored score can drift out of step with the data
+/// it claims to describe, and can be lost or corrupted; a derived one cannot.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Score {
+    pub days_under: u32,
+    pub days_over: u32,
+    /// Consecutive days under the limit, counting back from today.
+    pub streak: u32,
+    pub points: i32,
+}
+
+/// Points for a day under the budget, and the penalty for going over.
+/// Staying under is worth more than slipping costs, so a single bad day does
+/// not wipe out a good week and make the whole thing feel pointless.
+const POINTS_PER_GOOD_DAY: i32 = 10;
+const PENALTY_PER_BAD_DAY: i32 = 4;
+
+/// Scores a run of daily totals, oldest first.
+pub fn score(daily_seconds: &[i64], limit_minutes: u32) -> Score {
+    let limit_secs = i64::from(limit_minutes) * 60;
+    let mut days_under = 0;
+    let mut days_over = 0;
+
+    for seconds in daily_seconds {
+        if *seconds <= limit_secs {
+            days_under += 1;
+        } else {
+            days_over += 1;
+        }
+    }
+
+    // Counts back from the most recent day. Today counts towards the streak
+    // until it is actually broken, so the number does not read as zero all
+    // morning before any usage has accumulated.
+    let streak = daily_seconds
+        .iter()
+        .rev()
+        .take_while(|seconds| **seconds <= limit_secs)
+        .count() as u32;
+
+    Score {
+        days_under,
+        days_over,
+        streak,
+        points: days_under as i32 * POINTS_PER_GOOD_DAY - days_over as i32 * PENALTY_PER_BAD_DAY,
+    }
+}
+
 /// Decides whether opening `app` right now warrants a warning.
 ///
 /// `used_today_secs` is the combined time already spent in distraction apps
@@ -101,6 +152,38 @@ mod tests {
             distraction_apps: vec!["youtube".into(), "reddit".into()],
             daily_limit_minutes: 60,
         }
+    }
+
+    #[test]
+    fn scores_days_under_and_over_the_limit() {
+        // 30, 90, 20 minutes against a 60 minute budget.
+        let scored = score(&[1800, 5400, 1200], 60);
+        assert_eq!(scored.days_under, 2);
+        assert_eq!(scored.days_over, 1);
+        assert_eq!(scored.points, 2 * 10 - 4);
+    }
+
+    #[test]
+    fn streak_counts_back_from_the_most_recent_day() {
+        // Bad day first, then two good ones.
+        assert_eq!(score(&[9999, 60, 60], 60).streak, 2);
+    }
+
+    #[test]
+    fn streak_is_zero_when_today_is_already_over() {
+        assert_eq!(score(&[60, 60, 9999], 60).streak, 0);
+    }
+
+    #[test]
+    fn a_day_exactly_on_the_limit_counts_as_under() {
+        assert_eq!(score(&[3600], 60).days_over, 0);
+    }
+
+    #[test]
+    fn scores_an_empty_history_as_neutral() {
+        let scored = score(&[], 60);
+        assert_eq!(scored.points, 0);
+        assert_eq!(scored.streak, 0);
     }
 
     #[test]

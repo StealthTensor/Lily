@@ -184,6 +184,38 @@ fn usage_totals<R: Runtime>(
         .totals_between(from, now)
 }
 
+/// How the user has done against their daily budget over the last week.
+#[tauri::command]
+fn focus_score<R: Runtime>(app: AppHandle<R>) -> Result<focus::Score, String> {
+    use chrono::{Local, TimeZone};
+    use tauri::Manager;
+
+    let prefs = settings::load_prefs(&app);
+    let now = Local::now().timestamp();
+
+    let day_start = |at: i64| -> i64 {
+        Local
+            .timestamp_opt(at, 0)
+            .single()
+            .and_then(|dt| {
+                Local
+                    .from_local_datetime(&dt.date_naive().and_hms_opt(0, 0, 0)?)
+                    .earliest()
+            })
+            .map(|dt| dt.timestamp())
+            .unwrap_or(at - at.rem_euclid(86_400))
+    };
+
+    let daily = app.state::<std::sync::Arc<store::Store>>().daily_seconds_matching(
+        &prefs.focus.distraction_apps,
+        7,
+        day_start,
+        now,
+    )?;
+
+    Ok(focus::score(&daily, prefs.focus.daily_limit_minutes))
+}
+
 /// Reviews the last week of usage.
 ///
 /// Only application names and durations are sent. Window titles never leave the
@@ -332,6 +364,7 @@ pub fn run() {
             run_command,
             weekly_review,
             grill_answer,
+            focus_score,
             audio::commands::start_recording,
             audio::commands::stop_recording
         ])

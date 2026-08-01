@@ -101,6 +101,29 @@ impl Store {
             .sum())
     }
 
+    /// Seconds spent in matching apps for each of the last `days` days, oldest
+    /// first, using local day boundaries.
+    ///
+    /// Queried per day rather than grouped in SQL, because the day boundary is
+    /// local time including any daylight-saving shift, which SQLite's date
+    /// functions would not honour.
+    pub fn daily_seconds_matching(
+        &self,
+        patterns: &[String],
+        days: i64,
+        day_start: impl Fn(i64) -> i64,
+        now: i64,
+    ) -> Result<Vec<i64>, String> {
+        let today = day_start(now);
+        (0..days)
+            .rev()
+            .map(|offset| {
+                let from = today - offset * 86_400;
+                self.seconds_matching(patterns, from, from + 86_400)
+            })
+            .collect()
+    }
+
     /// Total seconds per application between two timestamps, busiest first.
     ///
     /// Intervals are clamped to the requested range so an interval straddling
