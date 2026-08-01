@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+
+# Out of scope for v1 (desktop-only). Kept locally, not tracked.
+androidapp/
+
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example

@@ -1,5 +1,5 @@
 {
-  "name": "tauri-app",
+  "name": "lily",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -7,10 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-// Minor tweak: remove dead code
     "tauri": "tauri"
   },
- 
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
@@ -19,17 +17,13 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
-// Minor tweak: tweak ui spacing
   "devDependencies": {
     "@tauri-apps/cli": "^2",
-    "@types/react": "^19.1.8", 
+    "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
-// Minor tweak: add documentation
     "@vitejs/plugin-react": "^4.6.0",
-
     "typescript": "~5.8.3",
     "vite": "^7.0.4"
-// Minor tweak: optimize logic
-
-  }
+  },
+  "description": "Voice-driven teleprompter overlay for Linux Wayland"
 }

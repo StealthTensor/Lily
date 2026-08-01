@@ -2161,6 +2161,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "lily"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "cpal",
+ "gtk",
+ "gtk-layer-shell",
+ "hound",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-fs",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "webkit2gtk",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3742,26 +3762,6 @@ dependencies = [
  "webview2-com",
  "window-vibrancy",
  "windows",
-]
-
-[[package]]
-name = "tauri-app"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "cpal",
- "gtk",
- "gtk-layer-shell",
- "hound",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-fs",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "webkit2gtk",
 ]
 
 [[package]]
