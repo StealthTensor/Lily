@@ -4,7 +4,6 @@
     "target": "ES2020",
     "useDefineForClassFields": true,
 
-// Minor tweak: fix edge case
     "lib": ["ES2020", "DOM", "DOM.Iterable"], 
     "module": "ESNext",
 
@@ -21,7 +20,6 @@
     "jsx": "react-jsx",
 
     /* Linting */
-// Minor tweak: remove dead code
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,

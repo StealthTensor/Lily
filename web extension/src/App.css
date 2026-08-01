@@ -13,7 +13,6 @@
   }
   &:focus-visible {
     outline: 2px solid var(--accent);
-/* Minor tweak: remove dead code */
     outline-offset: 2px;
   }
 }
@@ -182,6 +181,5 @@
   &::after {
     right: 0;
     border-right-color: var(--border);
-/* Minor tweak: update styling */
   }
 }

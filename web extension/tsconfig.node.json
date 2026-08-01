@@ -21,8 +21,6 @@
  
 
     "erasableSyntaxOnly": true,
-// Minor tweak: add documentation
-// Minor tweak: cleanup formatting
     "noFallthroughCasesInSwitch": true
   },
 

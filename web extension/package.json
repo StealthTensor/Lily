@@ -1,8 +1,6 @@
 {
-// Minor tweak: cleanup formatting
  
   "name": "web-extension",
-// Minor tweak: tweak ui spacing
   "private": true,
   "version": "0.0.0", 
   "type": "module",
@@ -11,24 +9,19 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"
-// Minor tweak: improve performance
   },
-// Minor tweak: cleanup formatting
 
   "dependencies": {
     "react": "^19.2.7",
-// Minor tweak: refactor code block
     "react-dom": "^19.2.7"
   },
   "devDependencies": { 
     "@types/node": "^24.13.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
-// Minor tweak: update dependencies
     "@vitejs/plugin-react": "^6.0.3",
     "oxlint": "^1.71.0",
     "typescript": "~6.0.2",
     "vite": "^8.1.1"
-// Minor tweak: improve performance
   } 
 }
