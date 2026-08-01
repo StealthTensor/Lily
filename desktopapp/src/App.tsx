@@ -33,7 +33,14 @@ type Preferences = {
   focus: FocusSettings;
 };
 
-type Dictation = { text: string; needs_approval: boolean };
+type Dictation = {
+  text: string;
+  needs_approval: boolean;
+  question: string | null;
+  seed: string | null;
+};
+type Turn = { question: string; answer: string };
+type Grill = { seed: string; question: string; history: Turn[] };
 type Review = { summary: string; suggested_limit_minutes: number };
 
 // Whisper auto-detects when no language is sent, which is the right default for
@@ -77,6 +84,7 @@ function App() {
   const [autostart, setAutostart] = useState(false);
   const [proposal, setProposal] = useState<string | null>(null);
   const [review, setReview] = useState<Review | 'loading' | null>(null);
+  const [grill, setGrill] = useState<Grill | null>(null);
 
   const hideTimeoutRef = useRef<number | null>(null);
   const warningTimeoutRef = useRef<number | null>(null);
@@ -248,7 +256,33 @@ function App() {
         return;
       }
 
-      const finalOutput = result.text;
+      // /grill answers with a question first. Speaking again answers it, and
+      // the seed plus the exchanges so far are carried back each round.
+      if (result.question) {
+        setGrill((current) => ({
+          seed: result.seed ?? current?.seed ?? '',
+          question: result.question!,
+          history: current?.history ?? [],
+        }));
+        setTranscript('');
+        setIsProcessing(false);
+        return;
+      }
+      // Mid-session, this dictation is the answer to the pending question. It
+      // carries no prefix, so it comes back as plain text and is fed onward.
+      let finalOutput = result.text;
+      if (grill) {
+        const history = [...grill.history, { question: grill.question, answer: result.text }];
+        const next = await invoke<Dictation>('grill_answer', { seed: grill.seed, history });
+        if (next.question) {
+          setGrill({ seed: grill.seed, question: next.question, history });
+          setTranscript('');
+          setIsProcessing(false);
+          return;
+        }
+        finalOutput = next.text;
+      }
+      setGrill(null);
       setTranscript(finalOutput);
 
       // Rust copies the text and, when auto-paste is available, hides this
@@ -503,6 +537,13 @@ function App() {
                   );
                 })
               )}
+            </div>
+          ) : grill ? (
+            <div className="proposal">
+              <span className="proposal__label">
+                Grilling · {grill.history.length + 1} of 4
+              </span>
+              <span className="review__text">{grill.question}</span>
             </div>
           ) : proposal ? (
             <div className="proposal">

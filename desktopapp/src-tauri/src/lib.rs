@@ -215,6 +215,10 @@ async fn weekly_review<R: Runtime>(app: AppHandle<R>) -> Result<groq::Review, St
 pub struct Dictation {
     text: String,
     needs_approval: bool,
+    /// Set when /grill wants an answer before it will write anything.
+    question: Option<String>,
+    /// The original thought, carried back so the follow-up keeps its context.
+    seed: Option<String>,
 }
 
 /// Transcribes a finished recording and applies /grill, /cmd or /run if the
@@ -239,14 +243,30 @@ async fn process_recording<R: Runtime>(
             return Ok(Dictation {
                 text: transcript,
                 needs_approval: false,
+                question: None,
+                seed: None,
             });
         };
+
+        // /grill is a conversation, not a single rewrite: it comes back with a
+        // question for the user rather than finished text.
+        if mode == groq::Mode::Grill {
+            let step = groq::grill(&key, &body, &[], &prefs).await?;
+            return Ok(Dictation {
+                text: step.text.clone().unwrap_or_default(),
+                needs_approval: false,
+                question: step.question,
+                seed: Some(body),
+            });
+        }
 
         let output = groq::enhance(&key, &mode, &body, &prefs).await?;
         if !mode.is_proposal() {
             return Ok(Dictation {
                 text: output,
                 needs_approval: false,
+                question: None,
+                seed: None,
             });
         }
 
@@ -254,6 +274,8 @@ async fn process_recording<R: Runtime>(
             Some(command) => Ok(Dictation {
                 text: command,
                 needs_approval: true,
+                question: None,
+                seed: None,
             }),
             None => Err("No command for that.".to_string()),
         }
@@ -262,6 +284,24 @@ async fn process_recording<R: Runtime>(
 
     let _ = tokio::fs::remove_file(&audio_path).await;
     result
+}
+
+/// Continues a /grill session with the user's answer to the last question.
+#[tauri::command]
+async fn grill_answer<R: Runtime>(
+    app: AppHandle<R>,
+    seed: String,
+    history: Vec<groq::Turn>,
+) -> Result<Dictation, String> {
+    let key = settings::api_key()?;
+    let prefs = settings::load_prefs(&app);
+    let step = groq::grill(&key, &seed, &history, &prefs).await?;
+    Ok(Dictation {
+        text: step.text.clone().unwrap_or_default(),
+        needs_approval: false,
+        question: step.question,
+        seed: Some(seed),
+    })
 }
 
 /// Runs a command the user approved in the overlay.
@@ -291,6 +331,7 @@ pub fn run() {
             set_autostart,
             run_command,
             weekly_review,
+            grill_answer,
             audio::commands::start_recording,
             audio::commands::stop_recording
         ])

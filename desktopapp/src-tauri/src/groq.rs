@@ -229,6 +229,124 @@ pub async fn enhance(
         .ok_or_else(|| "Groq returned no choices".to_string())
 }
 
+/// One exchange in a /grill session.
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+pub struct Turn {
+    pub question: String,
+    pub answer: String,
+}
+
+/// Either the next question to put to the user, or the finished text.
+#[derive(Debug, serde::Serialize)]
+pub struct GrillStep {
+    pub question: Option<String>,
+    pub text: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GrillReply {
+    question: Option<String>,
+    #[serde(alias = "final")]
+    text: Option<String>,
+}
+
+/// How many questions may be asked before the model has to produce the text.
+/// Left open-ended, /grill will interrogate indefinitely and never deliver.
+const MAX_GRILL_TURNS: usize = 3;
+
+/// Runs one step of an interrogation.
+///
+/// Blueprint's /grill mode asks follow-up questions to draw out a rough thought
+/// before writing it up, rather than rewriting the first thing it hears.
+pub async fn grill(
+    api_key: &str,
+    seed: &str,
+    history: &[Turn],
+    prefs: &Preferences,
+) -> Result<GrillStep, String> {
+    let transcript = history
+        .iter()
+        .map(|turn| format!("Q: {}\nA: {}", turn.question, turn.answer))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let tone = prefs.tone_profile.trim();
+    let tone_line = if tone.is_empty() {
+        String::new()
+    } else {
+        format!("\nMatch this author's voice: {tone}")
+    };
+
+    // Force the write-up on the last turn, otherwise the model keeps finding
+    // one more thing to ask.
+    let instruction = if history.len() >= MAX_GRILL_TURNS {
+        "You have asked enough. Write the final text now."
+    } else {
+        "Ask ONE short question that would most sharpen this, or, if it is \
+         already clear enough, write the final text."
+    };
+
+    let prompt = format!(
+        "You are an adversarial editor drawing out a rough thought.\n\n\
+         The user's original thought:\n{seed}\n\n\
+         {}\n\n{instruction}\n\n\
+         Reply with JSON only, in exactly one of these shapes:\n\
+         {{\"question\": \"...\"}} or {{\"text\": \"...\"}}\n\
+         The final text must contain no preamble or commentary.{tone_line}",
+        if transcript.is_empty() {
+            "No questions asked yet.".to_string()
+        } else {
+            format!("So far:\n{transcript}")
+        }
+    );
+
+    let response = client()?
+        .post(CHAT_URL)
+        .bearer_auth(api_key)
+        .json(&serde_json::json!({
+            "model": prefs.enhance_model,
+            "messages": [{ "role": "user", "content": prompt }],
+            "temperature": 0.4,
+            "response_format": { "type": "json_object" },
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("grill request failed: {e}"))?;
+
+    let body = read_body_or_error(response).await?;
+    let parsed: ChatResponse =
+        serde_json::from_str(&body).map_err(|e| format!("unexpected reply: {e}"))?;
+    let content = parsed
+        .choices
+        .into_iter()
+        .next()
+        .map(|c| c.message.content)
+        .ok_or_else(|| "Groq returned no choices".to_string())?;
+
+    let reply: GrillReply = serde_json::from_str(content.trim())
+        .map_err(|e| format!("could not read the reply: {e}"))?;
+
+    // A blank question would strand the session with nothing to answer.
+    let question = reply.question.filter(|q| !q.trim().is_empty());
+    let text = reply.text.filter(|t| !t.trim().is_empty());
+
+    match (question, text) {
+        (_, Some(text)) if history.len() >= MAX_GRILL_TURNS => Ok(GrillStep {
+            question: None,
+            text: Some(text),
+        }),
+        (Some(question), _) => Ok(GrillStep {
+            question: Some(question),
+            text: None,
+        }),
+        (None, Some(text)) => Ok(GrillStep {
+            question: None,
+            text: Some(text),
+        }),
+        (None, None) => Err("Nothing came back.".to_string()),
+    }
+}
+
 /// The weekly review: what the AI made of the week's usage, and the limit it
 /// suggests. The suggestion is only ever a proposal; applying it is a separate
 /// act by the user.
