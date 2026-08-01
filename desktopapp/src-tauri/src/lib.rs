@@ -9,14 +9,65 @@ use gtk::prelude::WidgetExt;
 #[cfg(target_os = "linux")]
 use webkit2gtk::{WebViewExt, PermissionRequestExt};
 mod audio;
+mod groq;
+mod settings;
 
+use settings::Preferences;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Runtime};
 
 static APP_VISIBLE: AtomicBool = AtomicBool::new(true);
 
 #[tauri::command]
-fn read_audio_file(path: String) -> Result<Vec<u8>, String> {
-    std::fs::read(&path).map_err(|e| e.to_string())
+fn set_api_key(key: String) -> Result<(), String> {
+    settings::set_api_key(&key)
+}
+
+#[tauri::command]
+fn clear_api_key() -> Result<(), String> {
+    settings::clear_api_key()
+}
+
+/// Reports only whether a key exists. There is deliberately no command that
+/// returns the key itself, so a compromised webview cannot exfiltrate it.
+#[tauri::command]
+fn has_api_key() -> bool {
+    settings::has_api_key()
+}
+
+#[tauri::command]
+fn get_preferences<R: Runtime>(app: AppHandle<R>) -> Preferences {
+    settings::load_prefs(&app)
+}
+
+#[tauri::command]
+fn set_preferences<R: Runtime>(app: AppHandle<R>, prefs: Preferences) -> Result<(), String> {
+    settings::save_prefs(&app, &prefs)
+}
+
+/// Transcribes a finished recording and applies /grill or /cmd if the dictation
+/// started with one. The recording is deleted afterwards either way, so audio
+/// does not accumulate on disk.
+#[tauri::command]
+async fn process_recording<R: Runtime>(app: AppHandle<R>, path: String) -> Result<String, String> {
+    let key = settings::api_key()?;
+    let prefs = settings::load_prefs(&app);
+    let audio_path = std::path::PathBuf::from(&path);
+
+    let result = async {
+        let transcript = groq::transcribe(&key, &audio_path, &prefs).await?;
+        if transcript.is_empty() {
+            return Err("Nothing was said.".to_string());
+        }
+        match groq::Mode::detect(&transcript) {
+            Some((mode, body)) => groq::enhance(&key, &mode, &body, &prefs).await,
+            None => Ok(transcript),
+        }
+    }
+    .await;
+
+    let _ = tokio::fs::remove_file(&audio_path).await;
+    result
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -24,11 +75,15 @@ pub fn run() {
     tauri::Builder::default()
         .manage(audio::commands::AudioState::new())
         .invoke_handler(tauri::generate_handler![
-            read_audio_file,
+            set_api_key,
+            clear_api_key,
+            has_api_key,
+            get_preferences,
+            set_preferences,
+            process_recording,
             audio::commands::start_recording,
             audio::commands::stop_recording
         ])
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

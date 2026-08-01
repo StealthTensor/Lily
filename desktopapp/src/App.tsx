@@ -5,9 +5,15 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import './App.css';
 
+// Long enough to read a short result, short enough not to linger over the
+// window the user is trying to type into.
+const RESULT_LINGER_MS = 4000;
+const HIDE_TRANSITION_MS = 400;
+
 function App() {
   const [isRecording, setIsRecording] = useState(false);
-  const [apiKey, setApiKey] = useState('');
+  const [hasKey, setHasKey] = useState(true);
+  const [keyDraft, setKeyDraft] = useState('');
   const [transcript, setTranscript] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -16,15 +22,22 @@ function App() {
   const hideTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const storedKey = localStorage.getItem('groq_api_key');
-    if (storedKey) setApiKey(storedKey);
+    invoke<boolean>('has_api_key')
+      .then((present) => {
+        setHasKey(present);
+        if (!present) setShowSettings(true);
+      })
+      .catch(() => setHasKey(false));
 
     const setupListener = async () => {
       const unlistenVis = await listen<boolean>('visibility-change', async (event) => {
         const shouldShow = event.payload;
         if (!shouldShow) {
           setIsVisible(false);
-          hideTimeoutRef.current = window.setTimeout(() => getCurrentWindow().setIgnoreCursorEvents(true), 400); // Wait for CSS transition
+          hideTimeoutRef.current = window.setTimeout(
+            () => getCurrentWindow().setIgnoreCursorEvents(true),
+            HIDE_TRANSITION_MS,
+          );
         } else {
           if (hideTimeoutRef.current) {
             clearTimeout(hideTimeoutRef.current);
@@ -35,10 +48,10 @@ function App() {
           setTimeout(() => setIsVisible(true), 20);
         }
       });
-      
+
       const unlistenAudio = await listen<number>('audio-level', (event) => {
         // Boost visually. Event payload is RMS level (0.0 - 1.0, usually very small)
-        setAudioLevel(Math.min(1, event.payload * 30)); 
+        setAudioLevel(Math.min(1, event.payload * 30));
       });
 
       return () => {
@@ -48,98 +61,51 @@ function App() {
     };
 
     let unlistenAll: (() => void) | undefined;
-    setupListener().then(f => { unlistenAll = f; });
-    return () => { if (unlistenAll) unlistenAll(); };
+    setupListener().then((f) => {
+      unlistenAll = f;
+    });
+    return () => {
+      if (unlistenAll) unlistenAll();
+    };
   }, []);
 
-  const handleEnhanceWithLLM = async (text: string) => {
-    if (!text.trim()) return text;
-    
-    // Check for Command Mode / Grill Mode trigger
-    const isGrillMode = text.toLowerCase().startsWith('/grill');
-    const isCommandMode = text.toLowerCase().startsWith('/cmd');
-    
-    if (!isGrillMode && !isCommandMode) return text; // Raw paste if no command
-    
-    const prompt = isGrillMode 
-      ? `You are an adversarial editor. The user dictated the following raw thought. Expand on it, challenge its assumptions, make it rigorous, and output ONLY the final polished text without any conversational filler:\n\n${text.replace(/^\/grill/i, '')}`
-      : `You are an expert editor. Execute the following voice command on the dictated text. Output ONLY the resulting text.\n\nCommand & Text: ${text.replace(/^\/cmd/i, '')}`;
-
+  const saveKey = async () => {
     try {
-      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'llama3-8b-8192',
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.3
-        })
-      });
-
-      const data = await response.json();
-      if (data.choices && data.choices.length > 0) {
-        return data.choices[0].message.content.trim();
-      }
-    } catch (e: any) {
-      console.error('LLM Enhancement failed:', e);
-      return text + ` [LLM failed: ${e.message}]`;
+      await invoke('set_api_key', { key: keyDraft });
+      const present = await invoke<boolean>('has_api_key');
+      setHasKey(present);
+      setKeyDraft('');
+      setShowSettings(false);
+      setTranscript(present ? 'Key saved.' : 'Key was empty.');
+    } catch (err) {
+      setTranscript(`${err}`);
     }
-    return text;
   };
 
   const stopRecordingAndProcess = async () => {
     setIsProcessing(true);
     setAudioLevel(0);
-    
+
     try {
       const savePath = await invoke<string>('stop_recording');
-      setTranscript("Transcribing...");
-      
-      const fileData = await invoke<Uint8Array>('read_audio_file', { path: savePath });
-      const audioBlob = new Blob([fileData], { type: 'audio/wav' });
-      
-      const formData = new FormData();
-      formData.append('file', audioBlob, 'audio.wav');
-      formData.append('model', 'whisper-large-v3');
-      
-      const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: formData
-      });
-      
-      const result = await response.json();
-      
-      if (!response.ok) {
-        throw new Error(result.error?.message || `HTTP ${response.status}`);
-      }
-      
-      let finalOutput = result.text || '';
-      
-      if (finalOutput) {
-        setTranscript("Enhancing...");
-        finalOutput = await handleEnhanceWithLLM(finalOutput);
-        setTranscript(finalOutput);
-        
-        // Copy to clipboard for easy pasting anywhere
-        await writeText(finalOutput);
-      } else {
-        setTranscript("Could not transcribe (audio was empty).");
-      }
-    } catch (err: any) {
-      console.error('Transcription error:', err);
-      setTranscript(`API Error: ${err.message || err.toString()}`);
+      setTranscript('Transcribing...');
+
+      // Transcription, /grill and /cmd handling, and cleanup of the recording
+      // all happen in Rust so the API key never reaches this process.
+      const finalOutput = await invoke<string>('process_recording', { path: savePath });
+
+      setTranscript(finalOutput);
+      await writeText(finalOutput);
+
+      setTimeout(() => getCurrentWindow().hide(), RESULT_LINGER_MS);
+    } catch (err) {
+      setTranscript(`${err}`);
     }
     setIsProcessing(false);
   };
 
   const toggleRecording = async () => {
-    if (!apiKey) {
+    if (!hasKey) {
       setShowSettings(true);
       return;
     }
@@ -151,10 +117,9 @@ function App() {
       try {
         await invoke('start_recording');
         setIsRecording(true);
-        setTranscript("Listening...");
-      } catch (err: any) {
-        console.error("Error accessing mic:", err);
-        setTranscript(`Mic Error: ${err.message || err.toString()}`);
+        setTranscript('Listening...');
+      } catch (err) {
+        setTranscript(`${err}`);
       }
     }
   };
@@ -165,8 +130,8 @@ function App() {
         <div className="glow"></div>
         {/* Visualizer & Mic Icon */}
         <div className="mic-icon-wrapper" onClick={isProcessing ? undefined : toggleRecording}>
-          <div 
-            className="visualizer-ring" 
+          <div
+            className="visualizer-ring"
             style={{ transform: `scale(${1 + audioLevel * 0.5})`, opacity: isRecording ? 1 : 0 }}
           />
           <div className="mic-icon">
@@ -185,26 +150,29 @@ function App() {
         {/* Dynamic Text Area */}
         <div className="text-area">
           {showSettings ? (
-            <input 
+            <input
               type="password"
-              value={apiKey}
-              onChange={(e) => {
-                setApiKey(e.target.value);
-                localStorage.setItem('groq_api_key', e.target.value);
+              value={keyDraft}
+              autoFocus
+              onChange={(e) => setKeyDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveKey();
+                if (e.key === 'Escape') setShowSettings(false);
               }}
-              placeholder="Groq API Key..."
+              onBlur={saveKey}
+              placeholder={hasKey ? 'Replace Groq API key...' : 'Paste Groq API key, press Enter'}
             />
           ) : (
-            <span className="transcript-text">{transcript || "Ready (Press Mic)"}</span>
+            <span className="transcript-text">{transcript || 'Ready (Press Mic)'}</span>
           )}
         </div>
 
         {/* Action Controls */}
         <div className="actions">
           <button className="action-btn" title="Settings" onClick={() => setShowSettings(!showSettings)}>
-             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-               {showSettings ? <polyline points="20 6 9 17 4 12"></polyline> : <circle cx="12" cy="12" r="3"></circle>}
-             </svg>
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              {showSettings ? <polyline points="20 6 9 17 4 12"></polyline> : <circle cx="12" cy="12" r="3"></circle>}
+            </svg>
           </button>
         </div>
       </div>

@@ -1,0 +1,233 @@
+//! Groq API calls.
+//!
+//! These run in the Rust process rather than the webview so the API key never
+//! crosses into JavaScript, where any injected script could read it.
+
+use crate::settings::Preferences;
+use serde::Deserialize;
+use std::path::Path;
+use std::time::Duration;
+
+const TRANSCRIBE_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
+const CHAT_URL: &str = "https://api.groq.com/openai/v1/chat/completions";
+const TRANSCRIBE_MODEL: &str = "whisper-large-v3";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Deserialize)]
+struct TranscriptionResponse {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ChatResponse {
+    choices: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    message: ChatMessage,
+}
+
+#[derive(Deserialize)]
+struct ChatMessage {
+    content: String,
+}
+
+/// Groq returns errors as `{"error": {"message": ...}}`. Surfacing that message
+/// is far more useful than a bare status code, especially for the common cases
+/// of an invalid key or an exhausted rate limit.
+#[derive(Deserialize)]
+struct ApiError {
+    error: ApiErrorBody,
+}
+
+#[derive(Deserialize)]
+struct ApiErrorBody {
+    message: String,
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| format!("could not build HTTP client: {e}"))
+}
+
+async fn read_body_or_error(response: reqwest::Response) -> Result<String, String> {
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("could not read response: {e}"))?;
+
+    if status.is_success() {
+        return Ok(body);
+    }
+    // Prefer Groq's own message; fall back to the status if the body is not the
+    // shape we expect (e.g. an HTML error page from a proxy).
+    Err(match serde_json::from_str::<ApiError>(&body) {
+        Ok(parsed) => parsed.error.message,
+        Err(_) => format!("Groq returned {status}"),
+    })
+}
+
+pub async fn transcribe(
+    api_key: &str,
+    audio_path: &Path,
+    prefs: &Preferences,
+) -> Result<String, String> {
+    let bytes = tokio::fs::read(audio_path)
+        .await
+        .map_err(|e| format!("could not read recording: {e}"))?;
+
+    // A WAV header alone is 44 bytes. Anything at or below that means capture
+    // produced nothing, and Groq would reject it with a less obvious error.
+    if bytes.len() <= 44 {
+        return Err("Recording was empty. Is the microphone muted?".to_string());
+    }
+
+    let part = reqwest::multipart::Part::bytes(bytes)
+        .file_name("audio.wav")
+        .mime_str("audio/wav")
+        .map_err(|e| e.to_string())?;
+
+    let mut form = reqwest::multipart::Form::new()
+        .text("model", TRANSCRIBE_MODEL)
+        .part("file", part);
+
+    if let Some(language) = prefs.language.as_deref().filter(|l| !l.is_empty()) {
+        form = form.text("language", language.to_string());
+    }
+
+    let response = client()?
+        .post(TRANSCRIBE_URL)
+        .bearer_auth(api_key)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| format!("transcription request failed: {e}"))?;
+
+    let body = read_body_or_error(response).await?;
+    let parsed: TranscriptionResponse =
+        serde_json::from_str(&body).map_err(|e| format!("unexpected transcription reply: {e}"))?;
+
+    Ok(parsed.text.trim().to_string())
+}
+
+/// What the user asked Lily to do with the dictated text.
+pub enum Mode {
+    /// Adversarial expansion of a rough thought.
+    Grill,
+    /// Treat the leading words as an instruction to apply to the rest.
+    Command,
+}
+
+impl Mode {
+    /// Detects a leading `/grill` or `/cmd` marker and strips it, returning the
+    /// remaining text. Whisper often transcribes these as "slash grill" or
+    /// punctuates them, so several spellings are accepted.
+    pub fn detect(text: &str) -> Option<(Mode, String)> {
+        let trimmed = text.trim_start();
+        let lower = trimmed.to_lowercase();
+        const GRILL: [&str; 3] = ["/grill", "slash grill", "/ grill"];
+        const COMMAND: [&str; 4] = ["/cmd", "slash cmd", "/ cmd", "slash command"];
+
+        for prefix in GRILL {
+            if lower.starts_with(prefix) {
+                return Some((Mode::Grill, strip(trimmed, prefix.len())));
+            }
+        }
+        for prefix in COMMAND {
+            if lower.starts_with(prefix) {
+                return Some((Mode::Command, strip(trimmed, prefix.len())));
+            }
+        }
+        None
+    }
+
+    fn prompt(&self, text: &str) -> String {
+        match self {
+            Mode::Grill => format!(
+                "You are an adversarial editor. The user dictated the following raw thought. \
+                 Expand on it, challenge its assumptions, and make it rigorous. \
+                 Output ONLY the final polished text, with no preamble or commentary.\n\n{text}"
+            ),
+            Mode::Command => format!(
+                "You are an expert editor. The text below begins with an instruction, \
+                 followed by the text to apply it to. Carry out the instruction. \
+                 Output ONLY the resulting text, with no preamble or commentary.\n\n{text}"
+            ),
+        }
+    }
+}
+
+fn strip(text: &str, prefix_len: usize) -> String {
+    text[prefix_len..]
+        .trim_start_matches([':', ',', '.', ' '])
+        .trim()
+        .to_string()
+}
+
+pub async fn enhance(
+    api_key: &str,
+    mode: &Mode,
+    text: &str,
+    prefs: &Preferences,
+) -> Result<String, String> {
+    let response = client()?
+        .post(CHAT_URL)
+        .bearer_auth(api_key)
+        .json(&serde_json::json!({
+            "model": prefs.enhance_model,
+            "messages": [{ "role": "user", "content": mode.prompt(text) }],
+            "temperature": 0.3,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("enhancement request failed: {e}"))?;
+
+    let body = read_body_or_error(response).await?;
+    let parsed: ChatResponse =
+        serde_json::from_str(&body).map_err(|e| format!("unexpected reply: {e}"))?;
+
+    parsed
+        .choices
+        .into_iter()
+        .next()
+        .map(|c| c.message.content.trim().to_string())
+        .ok_or_else(|| "Groq returned no choices".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_grill_prefix_and_strips_it() {
+        let (mode, rest) = Mode::detect("/grill we should rewrite the parser").unwrap();
+        assert!(matches!(mode, Mode::Grill));
+        assert_eq!(rest, "we should rewrite the parser");
+    }
+
+    #[test]
+    fn detects_spoken_prefix_from_whisper() {
+        let (mode, rest) = Mode::detect("slash command, make this formal").unwrap();
+        assert!(matches!(mode, Mode::Command));
+        assert_eq!(rest, "make this formal");
+    }
+
+    #[test]
+    fn is_case_insensitive() {
+        assert!(Mode::detect("/GRILL something").is_some());
+    }
+
+    #[test]
+    fn returns_none_for_plain_dictation() {
+        assert!(Mode::detect("just some ordinary dictation").is_none());
+    }
+
+    #[test]
+    fn does_not_match_prefix_appearing_mid_sentence() {
+        assert!(Mode::detect("I told him /grill was the mode").is_none());
+    }
+}
