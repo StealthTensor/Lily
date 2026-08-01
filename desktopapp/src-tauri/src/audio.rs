@@ -25,7 +25,9 @@ pub mod commands {
     pub struct AudioState {
         pub is_recording: Arc<AtomicBool>,
         pub save_path: Arc<Mutex<Option<PathBuf>>>,
-        pub writer: WavWriterHandle,
+        /// Holds the *same* handle the capture callback writes through, so the
+        /// writer stays reachable from the audio thread for the whole recording.
+        pub writer: Arc<Mutex<Option<WavWriterHandle>>>,
         pub stream: Arc<Mutex<Option<SafeStream>>>,
     }
 
@@ -45,11 +47,27 @@ pub mod commands {
         app_handle: AppHandle<R>,
         state: tauri::State<'_, AudioState>,
     ) -> Result<(), String> {
-        if state.is_recording.load(Ordering::SeqCst) {
+        if state
+            .is_recording
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
             return Err("Recording is already in progress.".into());
         }
-        state.is_recording.store(true, Ordering::SeqCst);
 
+        // Every failure past this point must clear the flag, otherwise the app
+        // is stuck believing it is recording and can never start again.
+        let result = start_capture(&app_handle, &state);
+        if result.is_err() {
+            state.is_recording.store(false, Ordering::SeqCst);
+        }
+        result
+    }
+
+    fn start_capture<R: Runtime>(
+        app_handle: &AppHandle<R>,
+        state: &tauri::State<'_, AudioState>,
+    ) -> Result<(), String> {
         let host = cpal::default_host();
         let device = host
             .default_input_device()
@@ -116,7 +134,10 @@ pub mod commands {
         stream.play().map_err(|e| e.to_string())?;
 
         *state.save_path.lock().unwrap() = Some(save_path);
-        *state.writer.lock().unwrap() = writer.lock().unwrap().take();
+        // Store the handle itself. Taking the WavWriter *out* of it here would
+        // leave the capture callback holding an empty Option, silently writing
+        // zero samples for the entire recording.
+        *state.writer.lock().unwrap() = Some(writer);
         *state.stream.lock().unwrap() = Some(SafeStream(stream));
 
         Ok(())
@@ -129,12 +150,16 @@ pub mod commands {
         }
         state.is_recording.store(false, Ordering::SeqCst);
 
+        // Drop the stream first so no callback can be mid-write when we
+        // finalize the WAV header.
         if let Some(stream) = state.stream.lock().unwrap().take() {
             drop(stream.0);
         }
 
-        if let Some(writer) = state.writer.lock().unwrap().take() {
-            writer.finalize().map_err(|e| e.to_string())?;
+        if let Some(handle) = state.writer.lock().unwrap().take() {
+            if let Some(writer) = handle.lock().unwrap().take() {
+                writer.finalize().map_err(|e| e.to_string())?;
+            }
         }
 
         let save_path = state
@@ -153,8 +178,12 @@ pub mod commands {
         U: Sample + hound::Sample + FromSample<T>,
         f32: FromSample<T>,
     {
+        if input.is_empty() {
+            return;
+        }
+
         let mut sum_sq = 0.0;
-        
+
         if let Ok(mut guard) = writer.try_lock() {
             if let Some(writer) = guard.as_mut() {
                 for &sample in input.iter() {
