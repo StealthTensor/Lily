@@ -572,6 +572,58 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- proposed command ---------- */
+
+.proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  animation: rise var(--normal) var(--ease);
+}
+
+.proposal__label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* Shown verbatim in monospace. The user is approving this exact string, so it
+   must not be reflowed, prettified or truncated. */
+.proposal__cmd {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: #ffd479;
+  word-break: break-all;
+}
+
+.confirm {
+  padding: 4px 12px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: transform var(--fast) var(--ease), filter var(--fast) var(--ease);
+}
+
+.confirm:hover {
+  filter: brightness(1.12);
+}
+
+.confirm:active {
+  transform: scale(0.94);
+}
+
+.confirm:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
 /* ---------- warning ---------- */
 
 .warning {

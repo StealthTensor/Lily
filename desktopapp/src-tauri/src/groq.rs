@@ -115,11 +115,15 @@ pub async fn transcribe(
 }
 
 /// What the user asked Lily to do with the dictated text.
+#[derive(Debug, PartialEq)]
 pub enum Mode {
     /// Adversarial expansion of a rough thought.
     Grill,
     /// Treat the leading words as an instruction to apply to the rest.
     Command,
+    /// Turn the dictation into a shell command. The result is only ever
+    /// proposed to the user; nothing is executed without confirmation.
+    Run,
 }
 
 impl Mode {
@@ -131,6 +135,7 @@ impl Mode {
         let lower = trimmed.to_lowercase();
         const GRILL: [&str; 3] = ["/grill", "slash grill", "/ grill"];
         const COMMAND: [&str; 4] = ["/cmd", "slash cmd", "/ cmd", "slash command"];
+        const RUN: [&str; 3] = ["/run", "slash run", "/ run"];
 
         for prefix in GRILL {
             if lower.starts_with(prefix) {
@@ -142,20 +147,46 @@ impl Mode {
                 return Some((Mode::Command, strip(trimmed, prefix.len())));
             }
         }
+        for prefix in RUN {
+            if lower.starts_with(prefix) {
+                return Some((Mode::Run, strip(trimmed, prefix.len())));
+            }
+        }
         None
     }
 
-    fn prompt(&self, text: &str) -> String {
+    /// Whether the result of this mode is a shell command awaiting approval
+    /// rather than text to paste.
+    pub fn is_proposal(&self) -> bool {
+        matches!(self, Mode::Run)
+    }
+
+    fn prompt(&self, text: &str, prefs: &Preferences) -> String {
+        // Only imposed when the user has actually described their voice;
+        // otherwise the model invents one.
+        let tone = prefs.tone_profile.trim();
+        let tone_line = if tone.is_empty() {
+            String::new()
+        } else {
+            format!("\n\nMatch this author's voice: {tone}")
+        };
+
         match self {
             Mode::Grill => format!(
                 "You are an adversarial editor. The user dictated the following raw thought. \
                  Expand on it, challenge its assumptions, and make it rigorous. \
-                 Output ONLY the final polished text, with no preamble or commentary.\n\n{text}"
+                 Output ONLY the final polished text, with no preamble or commentary.{tone_line}\n\n{text}"
             ),
             Mode::Command => format!(
                 "You are an expert editor. The text below begins with an instruction, \
                  followed by the text to apply it to. Carry out the instruction. \
-                 Output ONLY the resulting text, with no preamble or commentary.\n\n{text}"
+                 Output ONLY the resulting text, with no preamble or commentary.{tone_line}\n\n{text}"
+            ),
+            Mode::Run => format!(
+                "Translate the following request into a single POSIX shell command \
+                 for a Linux desktop. Output ONLY the command, on one line, with no \
+                 explanation, no commentary and no code fences. If the request cannot \
+                 be expressed as one command, output exactly: UNSUPPORTED\n\n{text}"
             ),
         }
     }
@@ -179,7 +210,7 @@ pub async fn enhance(
         .bearer_auth(api_key)
         .json(&serde_json::json!({
             "model": prefs.enhance_model,
-            "messages": [{ "role": "user", "content": mode.prompt(text) }],
+            "messages": [{ "role": "user", "content": mode.prompt(text, prefs) }],
             "temperature": 0.3,
         }))
         .send()

@@ -14,6 +14,7 @@ mod focus;
 mod groq;
 mod paste;
 mod settings;
+mod shell;
 #[cfg(target_os = "linux")]
 mod shortcut;
 mod store;
@@ -183,11 +184,24 @@ fn usage_totals<R: Runtime>(
         .totals_between(from, now)
 }
 
-/// Transcribes a finished recording and applies /grill or /cmd if the dictation
-/// started with one. The recording is deleted afterwards either way, so audio
-/// does not accumulate on disk.
+/// The outcome of a dictation.
+///
+/// `needs_approval` marks a proposed shell command, which the overlay must show
+/// for confirmation instead of pasting.
+#[derive(serde::Serialize)]
+pub struct Dictation {
+    text: String,
+    needs_approval: bool,
+}
+
+/// Transcribes a finished recording and applies /grill, /cmd or /run if the
+/// dictation started with one. The recording is deleted afterwards either way,
+/// so audio does not accumulate on disk.
 #[tauri::command]
-async fn process_recording<R: Runtime>(app: AppHandle<R>, path: String) -> Result<String, String> {
+async fn process_recording<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> Result<Dictation, String> {
     let key = settings::api_key()?;
     let prefs = settings::load_prefs(&app);
     let audio_path = std::path::PathBuf::from(&path);
@@ -197,15 +211,44 @@ async fn process_recording<R: Runtime>(app: AppHandle<R>, path: String) -> Resul
         if transcript.is_empty() {
             return Err("Nothing was said.".to_string());
         }
-        match groq::Mode::detect(&transcript) {
-            Some((mode, body)) => groq::enhance(&key, &mode, &body, &prefs).await,
-            None => Ok(transcript),
+
+        let Some((mode, body)) = groq::Mode::detect(&transcript) else {
+            return Ok(Dictation {
+                text: transcript,
+                needs_approval: false,
+            });
+        };
+
+        let output = groq::enhance(&key, &mode, &body, &prefs).await?;
+        if !mode.is_proposal() {
+            return Ok(Dictation {
+                text: output,
+                needs_approval: false,
+            });
+        }
+
+        match shell::clean_proposal(&output) {
+            Some(command) => Ok(Dictation {
+                text: command,
+                needs_approval: true,
+            }),
+            None => Err("No command for that.".to_string()),
         }
     }
     .await;
 
     let _ = tokio::fs::remove_file(&audio_path).await;
     result
+}
+
+/// Runs a command the user approved in the overlay.
+///
+/// Reached only from the confirmation control. There is deliberately no path
+/// from a transcription straight to execution: a misheard word is a different
+/// command, so approval is always a separate, explicit act.
+#[tauri::command]
+async fn run_command(command: String) -> Result<String, String> {
+    shell::run(&command).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -223,6 +266,7 @@ pub fn run() {
             usage_totals,
             get_autostart,
             set_autostart,
+            run_command,
             audio::commands::start_recording,
             audio::commands::stop_recording
         ])

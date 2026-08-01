@@ -21,6 +21,10 @@ pub struct Preferences {
     pub language: Option<String>,
     /// Model used for the /grill and /cmd rewrite passes.
     pub enhance_model: String,
+    /// Free-text description of how the user writes, folded into the rewrite
+    /// prompts. Blueprint calls this tone correction from a user profile.
+    /// Empty means "do not impose a voice", which is the safer default.
+    pub tone_profile: String,
     /// Paste the result into the focused window instead of only copying it.
     pub auto_paste: bool,
     /// Distraction limits. Off until the user opts in.
@@ -32,6 +36,7 @@ impl Default for Preferences {
         Self {
             language: None,
             enhance_model: "llama-3.3-70b-versatile".to_string(),
+            tone_profile: String::new(),
             auto_paste: true,
             focus: crate::focus::FocusSettings::default(),
         }

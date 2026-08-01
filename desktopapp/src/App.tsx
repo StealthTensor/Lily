@@ -28,9 +28,12 @@ type FocusSettings = {
 type Preferences = {
   language: string | null;
   enhance_model: string;
+  tone_profile: string;
   auto_paste: boolean;
   focus: FocusSettings;
 };
+
+type Dictation = { text: string; needs_approval: boolean };
 
 // Whisper auto-detects when no language is sent, which is the right default for
 // anyone who mixes languages mid-sentence. Naming one improves accuracy when
@@ -71,6 +74,7 @@ function App() {
   const [totals, setTotals] = useState<AppTotal[] | null>(null);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [autostart, setAutostart] = useState(false);
+  const [proposal, setProposal] = useState<string | null>(null);
 
   const hideTimeoutRef = useRef<number | null>(null);
   const warningTimeoutRef = useRef<number | null>(null);
@@ -180,6 +184,20 @@ function App() {
     [prefs, updatePrefs],
   );
 
+  const approveProposal = useCallback(async () => {
+    if (!proposal) return;
+    const command = proposal;
+    setProposal(null);
+    setIsProcessing(true);
+    setTranscript('Running');
+    try {
+      setTranscript(await invoke<string>('run_command', { command }));
+    } catch (err) {
+      setTranscript(`${err}`);
+    }
+    setIsProcessing(false);
+  }, [proposal]);
+
   const showStats = useCallback(async () => {
     if (panel === 'stats') {
       setPanel('idle');
@@ -204,9 +222,20 @@ function App() {
       const savePath = await invoke<string>('stop_recording');
       setTranscript('Transcribing');
 
-      // Transcription, /grill and /cmd handling, and cleanup of the recording
-      // all happen in Rust so the API key never reaches this process.
-      const finalOutput = await invoke<string>('process_recording', { path: savePath });
+      // Transcription, /grill, /cmd and /run handling, and cleanup of the
+      // recording all happen in Rust so the API key never reaches this process.
+      const result = await invoke<Dictation>('process_recording', { path: savePath });
+
+      // A /run result is a proposed command, never something to paste. It is
+      // shown for approval and goes no further on its own.
+      if (result.needs_approval) {
+        setProposal(result.text);
+        setTranscript('');
+        setIsProcessing(false);
+        return;
+      }
+
+      const finalOutput = result.text;
       setTranscript(finalOutput);
 
       // Rust copies the text and, when auto-paste is available, hides this
@@ -353,6 +382,17 @@ function App() {
                 <span className="row__hint">min/day</span>
               </div>
 
+              <label className="row">
+                <span className="row__label">Your voice</span>
+                <input
+                  className="field"
+                  type="text"
+                  defaultValue={prefs?.tone_profile ?? ''}
+                  placeholder="terse, no adverbs, British spelling"
+                  onBlur={(e) => updatePrefs({ tone_profile: e.target.value })}
+                />
+              </label>
+
               <div className="row">
                 <span className="row__label">At login</span>
                 <button
@@ -424,6 +464,11 @@ function App() {
                 })
               )}
             </div>
+          ) : proposal ? (
+            <div className="proposal">
+              <span className="proposal__label">Run this?</span>
+              <code className="proposal__cmd">{proposal}</code>
+            </div>
           ) : warning ? (
             <div className="warning">
               <span className="warning__app">{prettyAppName(warning.app)}</span>
@@ -438,6 +483,18 @@ function App() {
         </div>
 
         <div className="controls">
+          {proposal && (
+            <>
+              <button className="confirm" onClick={approveProposal} title="Run">
+                Run
+              </button>
+              <button className="ghost" onClick={() => setProposal(null)} title="Cancel">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </>
+          )}
           <button
             className={`ghost ${panel === 'stats' ? 'is-on' : ''}`}
             title="Screentime today"
