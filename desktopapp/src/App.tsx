@@ -19,6 +19,30 @@ type AppTotal = { app: string; seconds: number };
 type FocusWarning = { app: string; used_minutes: number; limit_minutes: number; message: string };
 type Panel = 'idle' | 'settings' | 'stats';
 
+type FocusSettings = {
+  enabled: boolean;
+  distraction_apps: string[];
+  daily_limit_minutes: number;
+};
+
+type Preferences = {
+  language: string | null;
+  enhance_model: string;
+  auto_paste: boolean;
+  focus: FocusSettings;
+};
+
+// Whisper auto-detects when no language is sent, which is the right default for
+// anyone who mixes languages mid-sentence. Naming one improves accuracy when
+// you know you will not.
+const LANGUAGES: { code: string | null; label: string }[] = [
+  { code: null, label: 'Auto' },
+  { code: 'en', label: 'EN' },
+  // Latin label rather than "తె": WebKitGTK falls back to a placeholder box
+  // when no Telugu font is installed, which looks broken.
+  { code: 'te', label: 'TE' },
+];
+
 function formatDuration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.round((seconds % 3600) / 60);
@@ -45,6 +69,7 @@ function App() {
   const [audioLevel, setAudioLevel] = useState(0);
   const [warning, setWarning] = useState<FocusWarning | null>(null);
   const [totals, setTotals] = useState<AppTotal[] | null>(null);
+  const [prefs, setPrefs] = useState<Preferences | null>(null);
 
   const hideTimeoutRef = useRef<number | null>(null);
   const warningTimeoutRef = useRef<number | null>(null);
@@ -56,6 +81,8 @@ function App() {
         if (!present) setPanel('settings');
       })
       .catch(() => setHasKey(false));
+
+    invoke<Preferences>('get_preferences').then(setPrefs).catch(() => setPrefs(null));
 
     const setupListeners = async () => {
       const unlistenVis = await listen<boolean>('visibility-change', async (event) => {
@@ -110,17 +137,44 @@ function App() {
   }, []);
 
   const saveKey = useCallback(async () => {
+    // An empty field means "left it alone", never "erase the stored key".
+    // Submitting blank used to wipe a working key.
+    if (!keyDraft.trim()) {
+      setPanel('idle');
+      return;
+    }
     try {
       await invoke('set_api_key', { key: keyDraft });
       const present = await invoke<boolean>('has_api_key');
       setHasKey(present);
       setKeyDraft('');
       setPanel('idle');
-      setTranscript(present ? 'Key saved' : 'Key was empty');
+      setTranscript('Key saved');
     } catch (err) {
       setTranscript(`${err}`);
     }
   }, [keyDraft]);
+
+  // Writes straight through on every change. These are single-user local
+  // settings, so there is nothing to reconcile and no reason to make the user
+  // press Save.
+  const updatePrefs = useCallback(
+    (patch: Partial<Preferences>) => {
+      if (!prefs) return;
+      const next = { ...prefs, ...patch };
+      setPrefs(next);
+      invoke('set_preferences', { prefs: next }).catch((err) => setTranscript(`${err}`));
+    },
+    [prefs],
+  );
+
+  const updateFocus = useCallback(
+    (patch: Partial<FocusSettings>) => {
+      if (!prefs) return;
+      updatePrefs({ focus: { ...prefs.focus, ...patch } });
+    },
+    [prefs, updatePrefs],
+  );
 
   const showStats = useCallback(async () => {
     if (panel === 'stats') {
@@ -232,19 +286,89 @@ function App() {
 
         <div className="body">
           {panel === 'settings' ? (
-            <input
-              className="field"
-              type="password"
-              value={keyDraft}
-              autoFocus
-              onChange={(e) => setKeyDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') saveKey();
-                if (e.key === 'Escape') setPanel('idle');
-              }}
-              onBlur={saveKey}
-              placeholder={hasKey ? 'Replace Groq API key' : 'Paste Groq API key, press Enter'}
-            />
+            <div className="panel">
+              <label className="row">
+                <span className="row__label">Groq key</span>
+                <input
+                  className="field"
+                  type="password"
+                  value={keyDraft}
+                  autoFocus
+                  onChange={(e) => setKeyDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') saveKey();
+                    if (e.key === 'Escape') setPanel('idle');
+                  }}
+                  placeholder={hasKey ? 'Stored — type to replace' : 'Paste key, press Enter'}
+                />
+              </label>
+
+              <div className="row">
+                <span className="row__label">Speech</span>
+                <div className="seg">
+                  {LANGUAGES.map((lang) => (
+                    <button
+                      key={lang.label}
+                      className={prefs?.language === lang.code ? 'is-on' : ''}
+                      onClick={() => updatePrefs({ language: lang.code })}
+                    >
+                      {lang.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className={`switch ${prefs?.auto_paste ? 'is-on' : ''}`}
+                  role="switch"
+                  aria-checked={!!prefs?.auto_paste}
+                  onClick={() => updatePrefs({ auto_paste: !prefs?.auto_paste })}
+                >
+                  <span />
+                </button>
+                <span className="row__hint">paste</span>
+              </div>
+
+              <div className="row">
+                <span className="row__label">Focus</span>
+                <button
+                  className={`switch ${prefs?.focus.enabled ? 'is-on' : ''}`}
+                  role="switch"
+                  aria-checked={!!prefs?.focus.enabled}
+                  onClick={() => updateFocus({ enabled: !prefs?.focus.enabled })}
+                >
+                  <span />
+                </button>
+                <input
+                  className="field field--num"
+                  type="number"
+                  min={0}
+                  value={prefs?.focus.daily_limit_minutes ?? 60}
+                  onChange={(e) =>
+                    updateFocus({ daily_limit_minutes: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                />
+                <span className="row__hint">min/day</span>
+              </div>
+
+              <label className="row">
+                <span className="row__label">Distractions</span>
+                <input
+                  className="field"
+                  type="text"
+                  defaultValue={prefs?.focus.distraction_apps.join(', ') ?? ''}
+                  placeholder="youtube, reddit, steam"
+                  // Committed on blur rather than per keystroke, so typing a
+                  // comma does not momentarily create an empty pattern.
+                  onBlur={(e) =>
+                    updateFocus({
+                      distraction_apps: e.target.value
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </label>
+            </div>
           ) : panel === 'stats' ? (
             <div className="stats">
               {totals === null ? (

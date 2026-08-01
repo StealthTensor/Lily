@@ -7,13 +7,19 @@
  */
 
 :root {
-  /* Surfaces are near-black rather than pure black: a hint of blue reads as
-     glass over a colourful desktop, where pure black reads as a hole. */
-  --surface: rgba(28, 28, 32, 0.62);
-  --surface-raised: rgba(58, 58, 66, 0.55);
-  --hairline: rgba(255, 255, 255, 0.14);
-  --text: rgba(255, 255, 255, 0.94);
-  --text-dim: rgba(255, 255, 255, 0.5);
+  /* Frosted, not translucent. The surface is mostly opaque and the heavy blur
+     behind it grinds whatever is underneath into diffuse colour, so the pill
+     reads as a solid piece of frosted glass that picks up light from the
+     desktop rather than as a window you can see through. */
+  --surface: rgba(26, 26, 31, 0.9);
+  --surface-raised: rgba(72, 72, 82, 0.82);
+  --hairline: rgba(255, 255, 255, 0.16);
+  --text: rgba(255, 255, 255, 0.95);
+  --text-dim: rgba(255, 255, 255, 0.52);
+
+  /* Grain. Real frosted glass scatters light unevenly; a perfectly smooth
+     panel looks like plastic. Generated inline so nothing is fetched. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
 
   --accent: #7c6cff;
   --accent-soft: rgba(124, 108, 255, 0.5);
@@ -74,18 +80,23 @@ body,
   max-width: 640px;
 
   background: var(--surface);
-  backdrop-filter: blur(34px) saturate(180%);
-  -webkit-backdrop-filter: blur(34px) saturate(180%);
+  /* The wide blur radius is what makes this read as frost. Below roughly 40px
+     shapes behind the glass still resolve and it looks merely see-through.
+     The brightness lift stops the frost going muddy over a dark desktop. */
+  backdrop-filter: blur(56px) saturate(150%) brightness(1.18);
+  -webkit-backdrop-filter: blur(56px) saturate(150%) brightness(1.18);
   border: 0.5px solid var(--hairline);
   border-radius: var(--radius);
 
-  /* Three layers of depth: a cast shadow, a top inner highlight standing in
-     for a light source above, and a faint inner floor. */
+  /* Depth: a cast shadow, a bright inner top edge standing in for a light
+     source above, a soft inner bloom giving the glass thickness, and a dark
+     inner floor. */
   box-shadow:
-    0 18px 48px rgba(0, 0, 0, 0.55),
-    0 2px 8px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.3);
+    0 20px 52px rgba(0, 0, 0, 0.6),
+    0 2px 8px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 8px 24px rgba(255, 255, 255, 0.045),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
 
   pointer-events: auto;
   transform: translateY(-140%) scale(0.94);
@@ -114,6 +125,18 @@ body,
   border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* Grain sits above the blur and below the content. Kept very faint: enough to
+   break up the flat surface, not enough to read as texture. */
+.pill__sheen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--grain);
+  background-size: 140px 140px;
+  opacity: 0.035;
+  mix-blend-mode: overlay;
 }
 
 .pill__sheen::after {
@@ -362,6 +385,130 @@ body,
 .field:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(124, 108, 255, 0.22);
+}
+
+/* ---------- settings panel ---------- */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: rise var(--normal) var(--ease) backwards;
+}
+
+.row:nth-child(2) { animation-delay: 40ms; }
+.row:nth-child(3) { animation-delay: 80ms; }
+.row:nth-child(4) { animation-delay: 120ms; }
+
+.row__label {
+  flex: 0 0 78px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--text-dim);
+}
+
+.row__hint {
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.field--num {
+  flex: 0 0 56px;
+  text-align: center;
+  /* Spinners crowd a control this small and are unnecessary when the value is
+     also editable by typing. */
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.field--num::-webkit-outer-spin-button,
+.field--num::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Segmented control, as used for the speech language. */
+.seg {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 0.5px solid var(--hairline);
+  border-radius: 9px;
+}
+
+.seg button {
+  min-width: 34px;
+  padding: 3px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.seg button:hover {
+  color: var(--text);
+}
+
+.seg button.is-on {
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* Toggle. The knob slides rather than jumping, so the state change is legible
+   at a glance. */
+.switch {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border: 0.5px solid var(--hairline);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.34);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+}
+
+.switch span {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition:
+    transform var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+.switch.is-on {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.switch.is-on span {
+  background: #fff;
+  transform: translateX(14px);
+}
+
+.switch:focus-visible,
+.seg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* ---------- stats ---------- */
