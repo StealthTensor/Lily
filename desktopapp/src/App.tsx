@@ -1,37 +1,65 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import './App.css';
 
-// Long enough to read a short result, short enough not to linger over the
-// window the user is trying to type into.
 const RESULT_LINGER_MS = 4000;
-const HIDE_TRANSITION_MS = 400;
+const HIDE_TRANSITION_MS = 420;
+// A focus warning stays up longer than a dictation result. It is meant to
+// interrupt, so dismissing it should take a deliberate act.
+const WARNING_LINGER_MS = 10000;
+const STATS_WINDOW_HOURS = 24;
+const TOP_APPS_SHOWN = 4;
+// Bars in the recording visualiser. Each reacts to the level with its own
+// offset so the row moves like a waveform rather than a single block.
+const WAVE_BARS = 5;
+
+type AppTotal = { app: string; seconds: number };
+type FocusWarning = { app: string; used_minutes: number; limit_minutes: number; message: string };
+type Panel = 'idle' | 'settings' | 'stats';
+
+function formatDuration(seconds: number): string {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.round((seconds % 3600) / 60);
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+
+// Window resource classes are noisy: "org.mpris.YouTube.instance1",
+// "vivaldi-bin". Show the most recognisable part instead.
+function prettyAppName(resourceClass: string): string {
+  const segment = resourceClass.split('.').pop() || resourceClass;
+  const cleaned = segment.replace(/-bin$/, '').replace(/[-_]/g, ' ').trim();
+  if (!cleaned) return resourceClass;
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
 
 function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [hasKey, setHasKey] = useState(true);
   const [keyDraft, setKeyDraft] = useState('');
   const [transcript, setTranscript] = useState('');
-  const [showSettings, setShowSettings] = useState(false);
+  const [panel, setPanel] = useState<Panel>('idle');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isVisible, setIsVisible] = useState(true);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [warning, setWarning] = useState<FocusWarning | null>(null);
+  const [totals, setTotals] = useState<AppTotal[] | null>(null);
+
   const hideTimeoutRef = useRef<number | null>(null);
+  const warningTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     invoke<boolean>('has_api_key')
       .then((present) => {
         setHasKey(present);
-        if (!present) setShowSettings(true);
+        if (!present) setPanel('settings');
       })
       .catch(() => setHasKey(false));
 
-    const setupListener = async () => {
+    const setupListeners = async () => {
       const unlistenVis = await listen<boolean>('visibility-change', async (event) => {
-        const shouldShow = event.payload;
-        if (!shouldShow) {
+        if (!event.payload) {
           setIsVisible(false);
           hideTimeoutRef.current = window.setTimeout(
             () => getCurrentWindow().setIgnoreCursorEvents(true),
@@ -43,43 +71,72 @@ function App() {
             hideTimeoutRef.current = null;
           }
           getCurrentWindow().setIgnoreCursorEvents(false);
-          // Rust already called window.show(). Now trigger CSS transition.
+          // Rust already called window.show(). Now trigger the CSS transition.
           setTimeout(() => setIsVisible(true), 20);
         }
       });
 
       const unlistenAudio = await listen<number>('audio-level', (event) => {
-        // Boost visually. Event payload is RMS level (0.0 - 1.0, usually very small)
+        // Payload is RMS, normally very small. Boost it for the visualiser.
         setAudioLevel(Math.min(1, event.payload * 30));
+      });
+
+      const unlistenFocus = await listen<FocusWarning>('focus-warning', (event) => {
+        setWarning(event.payload);
+        setPanel('idle');
+        if (warningTimeoutRef.current) clearTimeout(warningTimeoutRef.current);
+        warningTimeoutRef.current = window.setTimeout(() => {
+          setWarning(null);
+          getCurrentWindow().hide();
+        }, WARNING_LINGER_MS);
       });
 
       return () => {
         unlistenVis();
         unlistenAudio();
+        unlistenFocus();
       };
     };
 
-    let unlistenAll: (() => void) | undefined;
-    setupListener().then((f) => {
-      unlistenAll = f;
+    let cleanup: (() => void) | undefined;
+    setupListeners().then((fn) => {
+      cleanup = fn;
     });
     return () => {
-      if (unlistenAll) unlistenAll();
+      if (cleanup) cleanup();
+      if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
+      if (warningTimeoutRef.current) clearTimeout(warningTimeoutRef.current);
     };
   }, []);
 
-  const saveKey = async () => {
+  const saveKey = useCallback(async () => {
     try {
       await invoke('set_api_key', { key: keyDraft });
       const present = await invoke<boolean>('has_api_key');
       setHasKey(present);
       setKeyDraft('');
-      setShowSettings(false);
-      setTranscript(present ? 'Key saved.' : 'Key was empty.');
+      setPanel('idle');
+      setTranscript(present ? 'Key saved' : 'Key was empty');
     } catch (err) {
       setTranscript(`${err}`);
     }
-  };
+  }, [keyDraft]);
+
+  const showStats = useCallback(async () => {
+    if (panel === 'stats') {
+      setPanel('idle');
+      return;
+    }
+    setPanel('stats');
+    setTotals(null);
+    try {
+      const rows = await invoke<AppTotal[]>('usage_totals', { hours: STATS_WINDOW_HOURS });
+      setTotals(rows);
+    } catch (err) {
+      setTotals([]);
+      setTranscript(`${err}`);
+    }
+  }, [panel]);
 
   const stopRecordingAndProcess = async () => {
     setIsProcessing(true);
@@ -87,7 +144,7 @@ function App() {
 
     try {
       const savePath = await invoke<string>('stop_recording');
-      setTranscript('Transcribing...');
+      setTranscript('Transcribing');
 
       // Transcription, /grill and /cmd handling, and cleanup of the recording
       // all happen in Rust so the API key never reaches this process.
@@ -96,7 +153,7 @@ function App() {
 
       // Rust copies the text and, when auto-paste is available, hides this
       // window and pastes it. A notice comes back only when pasting was not
-      // possible, in which case the result stays up so it can be pasted by hand.
+      // possible, in which case the result stays up to be pasted by hand.
       const notice = await invoke<string | null>('deliver_result', { text: finalOutput });
       if (notice) {
         setTranscript(`${finalOutput} — ${notice}`);
@@ -111,75 +168,155 @@ function App() {
 
   const toggleRecording = async () => {
     if (!hasKey) {
-      setShowSettings(true);
+      setPanel('settings');
       return;
     }
-
     if (isRecording) {
       setIsRecording(false);
       await stopRecordingAndProcess();
-    } else {
-      try {
-        await invoke('start_recording');
-        setIsRecording(true);
-        setTranscript('Listening...');
-      } catch (err) {
-        setTranscript(`${err}`);
-      }
+      return;
+    }
+    try {
+      await invoke('start_recording');
+      setIsRecording(true);
+      setWarning(null);
+      setPanel('idle');
+      setTranscript('Listening');
+    } catch (err) {
+      setTranscript(`${err}`);
     }
   };
 
-  return (
-    <div className={`teleprompter-wrapper ${isVisible ? 'visible' : ''}`}>
-      <div className={`teleprompter-container ${isRecording ? 'recording' : ''}`}>
-        <div className="glow"></div>
-        {/* Visualizer & Mic Icon */}
-        <div className="mic-icon-wrapper" onClick={isProcessing ? undefined : toggleRecording}>
-          <div
-            className="visualizer-ring"
-            style={{ transform: `scale(${1 + audioLevel * 0.5})`, opacity: isRecording ? 1 : 0 }}
-          />
-          <div className="mic-icon">
-            {isProcessing ? (
-              <svg className="spinner" viewBox="0 0 24 24" width="16" height="16">
-                <circle cx="12" cy="12" r="10" fill="none" stroke="#fff" strokeWidth="4" strokeDasharray="30" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
-              </svg>
-            )}
-          </div>
-        </div>
+  const status = isRecording
+    ? 'recording'
+    : isProcessing
+      ? 'processing'
+      : warning
+        ? 'alert'
+        : 'idle';
 
-        {/* Dynamic Text Area */}
-        <div className="text-area">
-          {showSettings ? (
+  return (
+    <div className={`stage ${isVisible ? 'is-visible' : ''}`}>
+      <div className={`pill pill--${status} ${panel !== 'idle' ? 'pill--expanded' : ''}`}>
+        <div className="pill__sheen" aria-hidden="true" />
+
+        <button
+          className="orb"
+          onClick={isProcessing ? undefined : toggleRecording}
+          aria-label={isRecording ? 'Stop recording' : 'Start recording'}
+          disabled={isProcessing}
+        >
+          {isProcessing ? (
+            <span className="orb__spinner" aria-hidden="true" />
+          ) : isRecording ? (
+            <span className="wave" aria-hidden="true">
+              {Array.from({ length: WAVE_BARS }, (_, i) => (
+                <i
+                  key={i}
+                  style={{
+                    // Centre bars react most, edges least, so the row reads as
+                    // a waveform instead of a flat block.
+                    transform: `scaleY(${
+                      0.25 + audioLevel * (1 - Math.abs(i - (WAVE_BARS - 1) / 2) / WAVE_BARS)
+                    })`,
+                  }}
+                />
+              ))}
+            </span>
+          ) : (
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+              <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
+            </svg>
+          )}
+        </button>
+
+        <div className="body">
+          {panel === 'settings' ? (
             <input
+              className="field"
               type="password"
               value={keyDraft}
               autoFocus
               onChange={(e) => setKeyDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') saveKey();
-                if (e.key === 'Escape') setShowSettings(false);
+                if (e.key === 'Escape') setPanel('idle');
               }}
               onBlur={saveKey}
-              placeholder={hasKey ? 'Replace Groq API key...' : 'Paste Groq API key, press Enter'}
+              placeholder={hasKey ? 'Replace Groq API key' : 'Paste Groq API key, press Enter'}
             />
+          ) : panel === 'stats' ? (
+            <div className="stats">
+              {totals === null ? (
+                <span className="muted">Reading usage…</span>
+              ) : totals.length === 0 ? (
+                <span className="muted">Nothing tracked yet today</span>
+              ) : (
+                totals.slice(0, TOP_APPS_SHOWN).map((row, i) => {
+                  const longest = totals[0].seconds || 1;
+                  return (
+                    <div
+                      className="stat"
+                      key={row.app}
+                      style={{ animationDelay: `${i * 45}ms` }}
+                    >
+                      <span className="stat__name">{prettyAppName(row.app)}</span>
+                      <span className="stat__track">
+                        <span
+                          className="stat__fill"
+                          style={{ width: `${Math.max(4, (row.seconds / longest) * 100)}%` }}
+                        />
+                      </span>
+                      <span className="stat__value">{formatDuration(row.seconds)}</span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : warning ? (
+            <div className="warning">
+              <span className="warning__app">{prettyAppName(warning.app)}</span>
+              <span className="warning__text">{warning.message}</span>
+            </div>
           ) : (
-            <span className="transcript-text">{transcript || 'Ready (Press Mic)'}</span>
+            <span className={`line ${status === 'idle' && !transcript ? 'muted' : ''}`} key={transcript}>
+              {transcript || 'Ready'}
+              {(isRecording || isProcessing) && <span className="ellipsis" aria-hidden="true" />}
+            </span>
           )}
         </div>
 
-        {/* Action Controls */}
-        <div className="actions">
-          <button className="action-btn" title="Settings" onClick={() => setShowSettings(!showSettings)}>
-            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              {showSettings ? <polyline points="20 6 9 17 4 12"></polyline> : <circle cx="12" cy="12" r="3"></circle>}
+        <div className="controls">
+          <button
+            className={`ghost ${panel === 'stats' ? 'is-on' : ''}`}
+            title="Screentime today"
+            aria-label="Screentime today"
+            onClick={showStats}
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 19V10M10 19V5M16 19v-6M22 19H2" />
+            </svg>
+          </button>
+          <button
+            className={`ghost ${panel === 'settings' ? 'is-on' : ''}`}
+            title="API key"
+            aria-label="API key"
+            onClick={() => setPanel(panel === 'settings' ? 'idle' : 'settings')}
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {panel === 'settings' ? (
+                <polyline points="20 6 9 17 4 12" />
+              ) : (
+                <>
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10.6 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 16 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </>
+              )}
             </svg>
           </button>
         </div>
+
+        <div className="underglow" aria-hidden="true" />
       </div>
     </div>
   );

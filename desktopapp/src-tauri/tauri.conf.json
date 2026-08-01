@@ -13,16 +13,16 @@
     "windows": [
       {
         "title": "Lily Teleprompter",
-        "width": 350,
-        "height": 10,
+        "width": 680,
+        "height": 260,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
         "resizable": false,
         "shadow": false,
         "visible": false,
-        "minWidth": 100,
-        "minHeight": 1
+        "minWidth": 680,
+        "minHeight": 260
       }
     ],
     "security": {

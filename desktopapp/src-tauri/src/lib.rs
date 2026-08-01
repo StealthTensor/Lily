@@ -8,6 +8,7 @@ use gtk::prelude::WidgetExt;
 #[cfg(target_os = "linux")]
 use webkit2gtk::{WebViewExt, PermissionRequestExt};
 mod audio;
+mod focus;
 mod groq;
 mod paste;
 mod settings;
@@ -26,6 +27,29 @@ static APP_VISIBLE: AtomicBool = AtomicBool::new(true);
 /// Delay before telling the frontend it is visible, so the window is mapped
 /// before the CSS transition starts and the overlay does not flicker.
 const SHOW_TRANSITION_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Forces the overlay on screen regardless of current state.
+///
+/// Used by focus warnings, which must interrupt rather than toggle: a warning
+/// that hid the overlay because it happened to be visible would be useless.
+fn show_overlay<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Manager;
+
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    APP_VISIBLE.store(true, Ordering::SeqCst);
+    if window.show().is_err() {
+        return;
+    }
+    let _ = window.set_focus();
+
+    let w = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(SHOW_TRANSITION_DELAY);
+        let _ = w.emit("visibility-change", true);
+    });
+}
 
 /// Shows the overlay if hidden, hides it if shown.
 ///
@@ -194,7 +218,21 @@ pub fn run() {
             {
                 // Tracking is a background concern: if KWin scripting is
                 // unavailable the rest of the app must still work.
-                let tracker = std::sync::Arc::new(tracker::Tracker::new(usage_store));
+                let settings_handle = app.handle().clone();
+                let warning_handle = app.handle().clone();
+                let tracker = std::sync::Arc::new(tracker::Tracker::new(usage_store).with_focus(
+                    tracker::FocusHooks {
+                        // Read per check rather than cached, so edits to the
+                        // settings take effect without a restart.
+                        settings: Box::new(move || settings::load_prefs(&settings_handle).focus),
+                        on_warning: Box::new(move |warning| {
+                            let _ = warning_handle.emit("focus-warning", warning);
+                            let app = warning_handle.clone();
+                            let on_main = app.clone();
+                            let _ = app.run_on_main_thread(move || show_overlay(&on_main));
+                        }),
+                    },
+                ));
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     match tracker::start(tracker.clone()).await {
@@ -262,6 +300,13 @@ pub fn run() {
             {
                 if let Some(window) = app.get_webview_window("main") {
                     if let Ok(gtk_window) = window.gtk_window() {
+                        if std::env::var("LILY_NO_LAYER_SHELL").is_ok() {
+                            // Escape hatch for debugging: layer-shell surfaces
+                            // are invisible to some screen-capture paths, which
+                            // makes the overlay impossible to inspect.
+                            let _ = window.show();
+                            return Ok(());
+                        }
                         gtk_window.init_layer_shell();
                         gtk_window.set_layer(Layer::Overlay);
                         gtk_window.set_anchor(Edge::Top, true);
@@ -269,7 +314,7 @@ pub fn run() {
                         gtk_window.set_keyboard_interactivity(true);
                         
                         // Force specific size on Wayland
-                        gtk_window.set_size_request(416, 108);
+                        gtk_window.set_size_request(680, 260);
                         
                         // Handle WebKit permissions to allow microphone automatically
                         window.with_webview(|webview| {
