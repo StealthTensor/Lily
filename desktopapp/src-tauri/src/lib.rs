@@ -8,6 +8,8 @@ use gtk::prelude::WidgetExt;
 #[cfg(target_os = "linux")]
 use webkit2gtk::{WebViewExt, PermissionRequestExt};
 mod audio;
+#[cfg(target_os = "linux")]
+mod autostart;
 mod focus;
 mod groq;
 mod paste;
@@ -143,6 +145,30 @@ async fn deliver_result<R: Runtime>(
     }
 }
 
+#[tauri::command]
+fn get_autostart() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        autostart::is_enabled()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+fn set_autostart(_enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        autostart::set_enabled(_enabled)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("autostart is only implemented on Linux".to_string())
+    }
+}
+
 /// Screentime per application over the last `hours` hours, busiest first.
 #[tauri::command]
 fn usage_totals<R: Runtime>(
@@ -195,6 +221,8 @@ pub fn run() {
             process_recording,
             deliver_result,
             usage_totals,
+            get_autostart,
+            set_autostart,
             audio::commands::start_recording,
             audio::commands::stop_recording
         ])
@@ -324,7 +352,15 @@ pub fn run() {
                             });
                         }).unwrap();
 
-                        window.show().unwrap();
+                        // At login the app comes up to track in the background;
+                        // putting the overlay in front of whatever the user is
+                        // doing would make autostart intolerable.
+                        if autostart::started_hidden() {
+                            APP_VISIBLE.store(false, Ordering::SeqCst);
+                            let _ = window.hide();
+                        } else {
+                            let _ = window.show();
+                        }
                     }
                 }
             }

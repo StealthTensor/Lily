@@ -70,6 +70,7 @@ function App() {
   const [warning, setWarning] = useState<FocusWarning | null>(null);
   const [totals, setTotals] = useState<AppTotal[] | null>(null);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
+  const [autostart, setAutostart] = useState(false);
 
   const hideTimeoutRef = useRef<number | null>(null);
   const warningTimeoutRef = useRef<number | null>(null);
@@ -83,6 +84,9 @@ function App() {
       .catch(() => setHasKey(false));
 
     invoke<Preferences>('get_preferences').then(setPrefs).catch(() => setPrefs(null));
+    // Autostart lives in the XDG autostart directory rather than in
+    // preferences, so it is read from the filesystem, not the prefs file.
+    invoke<boolean>('get_autostart').then(setAutostart).catch(() => setAutostart(false));
 
     const setupListeners = async () => {
       const unlistenVis = await listen<boolean>('visibility-change', async (event) => {
@@ -347,6 +351,29 @@ function App() {
                   }
                 />
                 <span className="row__hint">min/day</span>
+              </div>
+
+              <div className="row">
+                <span className="row__label">At login</span>
+                <button
+                  className={`switch ${autostart ? 'is-on' : ''}`}
+                  role="switch"
+                  aria-checked={autostart}
+                  onClick={async () => {
+                    const next = !autostart;
+                    try {
+                      await invoke('set_autostart', { enabled: next });
+                      // Read back rather than assuming, so a failed write does
+                      // not leave the toggle claiming something untrue.
+                      setAutostart(await invoke<boolean>('get_autostart'));
+                    } catch (err) {
+                      setTranscript(`${err}`);
+                    }
+                  }}
+                >
+                  <span />
+                </button>
+                <span className="row__hint">track in background</span>
               </div>
 
               <label className="row">
