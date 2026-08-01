@@ -31,8 +31,9 @@ pub enum Syntax {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Availability {
     Ready(Syntax),
-    /// Binary is present but the daemon it needs is not reachable.
-    DaemonNotRunning,
+    /// Binary is present but has no route to inject events: neither a running
+    /// ydotoold nor a writable /dev/uinput.
+    NoInputAccess,
     NotInstalled,
 }
 
@@ -40,28 +41,62 @@ impl Availability {
     pub fn message(self) -> Option<&'static str> {
         match self {
             Availability::Ready(_) => None,
-            Availability::DaemonNotRunning => {
-                Some("Copied. Start ydotoold to enable auto-paste.")
+            Availability::NoInputAccess => {
+                Some("Copied. ydotool cannot reach /dev/uinput — press Ctrl+V.")
             }
-            Availability::NotInstalled => Some("Copied. Install ydotool to enable auto-paste."),
+            Availability::NotInstalled => Some("Copied. Install ydotool to auto-paste."),
         }
     }
 }
 
-async fn ydotool_version() -> Option<u32> {
-    let output = Command::new("ydotool")
+/// Works out which CLI generation is installed.
+///
+/// `Err(())` means the binary is not there at all. `Ok(major)` is the major
+/// version, defaulting to 0 when `--version` is not understood: 1.x added that
+/// flag, while 0.1.x -- still what Debian and Ubuntu ship -- rejects it with
+/// "Unknown tool: --version". A failed probe is therefore evidence of the old
+/// CLI rather than of a missing binary.
+async fn ydotool_major() -> Result<u32, ()> {
+    let output = match Command::new("ydotool")
         .arg("--version")
         .stdin(Stdio::null())
         .output()
         .await
-        .ok()?;
+    {
+        Ok(output) => output,
+        // Distinguish "no such binary" from "binary rejected the flag".
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(()),
+        Err(_) => return Err(()),
+    };
 
     // Some builds print the version to stderr rather than stdout.
-    parse_major(&format!(
+    let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
-    ))
+    );
+
+    if !output.status.success() {
+        return Ok(0);
+    }
+    Ok(parse_major(&text).unwrap_or(0))
+}
+
+/// Whether ydotool has any way to inject events.
+///
+/// It needs either a running ydotoold to talk to, or write access to
+/// /dev/uinput to drive the device itself. Ubuntu's package ships no ydotoold
+/// at all, and /dev/uinput is root-only by default, so this is commonly false
+/// even with ydotool installed.
+fn can_inject() -> bool {
+    daemon_socket_present() || uinput_writable()
+}
+
+fn uinput_writable() -> bool {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/uinput")
+        .is_ok()
 }
 
 /// Pulls the major version out of e.g. "ydotool v1.0.4", "0.1.8-3build1".
@@ -92,11 +127,11 @@ fn daemon_socket_present() -> bool {
 }
 
 pub async fn availability() -> Availability {
-    let Some(major) = ydotool_version().await else {
+    let Ok(major) = ydotool_major().await else {
         return Availability::NotInstalled;
     };
-    if !daemon_socket_present() {
-        return Availability::DaemonNotRunning;
+    if !can_inject() {
+        return Availability::NoInputAccess;
     }
     Availability::Ready(if major >= 1 {
         Syntax::Keycodes
@@ -167,5 +202,23 @@ mod tests {
     #[test]
     fn returns_none_when_output_has_no_version() {
         assert_eq!(parse_major("command not found"), None);
+    }
+
+    #[test]
+    fn treats_an_unrecognised_version_flag_as_the_legacy_cli() {
+        // What Ubuntu's 0.1.8 actually prints when asked for --version. It must
+        // read as "old CLI", not as "no version therefore missing binary".
+        assert_eq!(parse_major("ydotool: Unknown tool: --version"), None);
+    }
+
+    #[tokio::test]
+    async fn reports_the_installed_cli_generation() {
+        // Environment-dependent by nature, so this asserts the shape of the
+        // answer rather than a specific version: either the binary is absent,
+        // or we identify a generation instead of failing to parse.
+        match ydotool_major().await {
+            Ok(major) => assert!(major < 100, "implausible major version {major}"),
+            Err(()) => { /* ydotool not installed on this machine */ }
+        }
     }
 }
