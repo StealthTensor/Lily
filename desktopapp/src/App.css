@@ -115,6 +115,16 @@ body,
 
 .pill--expanded {
   min-width: 520px;
+  /* Once the body is several rows tall, centring leaves the mic and the
+     controls floating in the middle with nothing beside them. Pinning them to
+     the top line keeps the pill reading as one object. */
+  align-items: flex-start;
+}
+
+.pill--expanded .orb,
+.pill--expanded .controls {
+  /* Nudge onto the optical centre of the first row. */
+  margin-top: 1px;
 }
 
 /* A slow highlight sweep across the glass. Subtle enough to register as
