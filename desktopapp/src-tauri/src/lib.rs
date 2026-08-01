@@ -224,7 +224,7 @@ fn focus_score<R: Runtime>(app: AppHandle<R>) -> Result<focus::Score, String> {
 async fn weekly_review<R: Runtime>(app: AppHandle<R>) -> Result<groq::Review, String> {
     use tauri::Manager;
 
-    let key = settings::api_key()?;
+    let key = settings::api_key_async().await?;
     let prefs = settings::load_prefs(&app);
 
     let now = chrono::Local::now().timestamp();
@@ -261,12 +261,17 @@ async fn process_recording<R: Runtime>(
     app: AppHandle<R>,
     path: String,
 ) -> Result<Dictation, String> {
-    let key = settings::api_key()?;
+    // Stage markers. A hang here is otherwise invisible: the UI just sits on
+    // "Transcribing" with no way to tell which step never returned.
+    eprintln!("lily: reading key");
+    let key = settings::api_key_async().await?;
     let prefs = settings::load_prefs(&app);
     let audio_path = std::path::PathBuf::from(&path);
 
     let result = async {
+        eprintln!("lily: transcribing {}", audio_path.display());
         let transcript = groq::transcribe(&key, &audio_path, &prefs).await?;
+        eprintln!("lily: transcript = {transcript:?}");
         if transcript.is_empty() {
             return Err("Nothing was said.".to_string());
         }
@@ -325,7 +330,7 @@ async fn grill_answer<R: Runtime>(
     seed: String,
     history: Vec<groq::Turn>,
 ) -> Result<Dictation, String> {
-    let key = settings::api_key()?;
+    let key = settings::api_key_async().await?;
     let prefs = settings::load_prefs(&app);
     let step = groq::grill(&key, &seed, &history, &prefs).await?;
     Ok(Dictation {

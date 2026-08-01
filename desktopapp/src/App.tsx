@@ -383,6 +383,10 @@ function App() {
                     if (e.key === 'Enter') saveKey();
                     if (e.key === 'Escape') setPanel('idle');
                   }}
+                  // Also commits on blur. Enter-only meant typing a key and
+                  // clicking away lost it silently. Blank input is ignored, so
+                  // this cannot wipe a stored key.
+                  onBlur={saveKey}
                   placeholder={hasKey ? 'Stored — type to replace' : 'Paste key, press Enter'}
                 />
               </label>

@@ -48,6 +48,19 @@ fn entry() -> Result<keyring::v1::Entry, String> {
         .map_err(|e| format!("keyring unavailable: {e}"))
 }
 
+/// Reads the API key from a context that must not block.
+///
+/// The keyring talks to the Secret Service over D-Bus, which is synchronous and
+/// can stall indefinitely if the wallet is locked and its unlock prompt goes
+/// unanswered. Called directly from an async command that would wedge the tokio
+/// worker and leave the request pending forever, with the UI stuck on a
+/// spinner, so it is pushed onto the blocking pool instead.
+pub async fn api_key_async() -> Result<String, String> {
+    tokio::task::spawn_blocking(api_key)
+        .await
+        .map_err(|e| format!("keyring lookup failed: {e}"))?
+}
+
 /// Reads the API key for internal use. Never exposed as a Tauri command, so the
 /// key cannot be pulled back out through the frontend.
 pub fn api_key() -> Result<String, String> {
