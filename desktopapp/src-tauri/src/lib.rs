@@ -184,6 +184,29 @@ fn usage_totals<R: Runtime>(
         .totals_between(from, now)
 }
 
+/// Reviews the last week of usage.
+///
+/// Only application names and durations are sent. Window titles never leave the
+/// machine.
+#[tauri::command]
+async fn weekly_review<R: Runtime>(app: AppHandle<R>) -> Result<groq::Review, String> {
+    use tauri::Manager;
+
+    let key = settings::api_key()?;
+    let prefs = settings::load_prefs(&app);
+
+    let now = chrono::Local::now().timestamp();
+    let totals = app
+        .state::<std::sync::Arc<store::Store>>()
+        .totals_between(now - 7 * 86_400, now)?
+        .into_iter()
+        .map(|total| (total.app, total.seconds))
+        .collect::<Vec<_>>();
+
+    let digest = groq::usage_digest(&totals);
+    groq::weekly_review(&key, &digest, prefs.focus.daily_limit_minutes, &prefs).await
+}
+
 /// The outcome of a dictation.
 ///
 /// `needs_approval` marks a proposed shell command, which the overlay must show
@@ -267,6 +290,7 @@ pub fn run() {
             get_autostart,
             set_autostart,
             run_command,
+            weekly_review,
             audio::commands::start_recording,
             audio::commands::stop_recording
         ])

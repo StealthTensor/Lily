@@ -229,9 +229,105 @@ pub async fn enhance(
         .ok_or_else(|| "Groq returned no choices".to_string())
 }
 
+/// The weekly review: what the AI made of the week's usage, and the limit it
+/// suggests. The suggestion is only ever a proposal; applying it is a separate
+/// act by the user.
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct Review {
+    pub summary: String,
+    pub suggested_limit_minutes: u32,
+}
+
+/// Builds the usage digest handed to the model.
+///
+/// Sends only application names and durations. Window titles are deliberately
+/// left out: they leak document names, URLs and message contents, and none of
+/// that is needed to reason about how long was spent where.
+pub fn usage_digest(totals: &[(String, i64)]) -> String {
+    totals
+        .iter()
+        .filter(|(_, seconds)| *seconds >= 60)
+        .map(|(app, seconds)| format!("{app}: {} min", seconds / 60))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub async fn weekly_review(
+    api_key: &str,
+    digest: &str,
+    current_limit: u32,
+    prefs: &Preferences,
+) -> Result<Review, String> {
+    if digest.trim().is_empty() {
+        return Err("Not enough tracked time yet for a review.".to_string());
+    }
+
+    let prompt = format!(
+        "Here is one week of desktop application usage.\n\n{digest}\n\n\
+         The user's current daily limit for distracting apps is {current_limit} minutes.\n\n\
+         Reply with JSON only, no code fences, in exactly this shape:\n\
+         {{\"summary\": \"...\", \"suggested_limit_minutes\": <integer>}}\n\n\
+         The summary must be at most two sentences, specific about which apps \
+         dominated, and direct. Do not be encouraging or add pleasantries. \
+         Suggest a limit that is a realistic step from the current one, not a \
+         drastic cut."
+    );
+
+    let response = client()?
+        .post(CHAT_URL)
+        .bearer_auth(api_key)
+        .json(&serde_json::json!({
+            "model": prefs.enhance_model,
+            "messages": [{ "role": "user", "content": prompt }],
+            "temperature": 0.4,
+            // Ask the API to guarantee parseable JSON rather than hoping the
+            // model honours the instruction.
+            "response_format": { "type": "json_object" },
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("review request failed: {e}"))?;
+
+    let body = read_body_or_error(response).await?;
+    let parsed: ChatResponse =
+        serde_json::from_str(&body).map_err(|e| format!("unexpected reply: {e}"))?;
+
+    let content = parsed
+        .choices
+        .into_iter()
+        .next()
+        .map(|c| c.message.content)
+        .ok_or_else(|| "Groq returned no choices".to_string())?;
+
+    serde_json::from_str::<Review>(content.trim())
+        .map_err(|e| format!("could not read the review: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digest_lists_apps_with_minutes() {
+        let totals = vec![("vivaldi".to_string(), 7200), ("kate".to_string(), 1800)];
+        assert_eq!(usage_digest(&totals), "vivaldi: 120 min\nkate: 30 min");
+    }
+
+    #[test]
+    fn digest_drops_sub_minute_noise() {
+        let totals = vec![("vivaldi".to_string(), 7200), ("blip".to_string(), 30)];
+        assert_eq!(usage_digest(&totals), "vivaldi: 120 min");
+    }
+
+    #[test]
+    fn digest_never_includes_window_titles() {
+        // Titles carry document names, URLs and message text. The digest takes
+        // only app names, so there is nothing to leak.
+        let totals = vec![("vivaldi".to_string(), 600)];
+        let digest = usage_digest(&totals);
+        assert!(!digest.contains("http"));
+        assert_eq!(digest, "vivaldi: 10 min");
+    }
 
     #[test]
     fn detects_grill_prefix_and_strips_it() {

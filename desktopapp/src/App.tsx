@@ -34,6 +34,7 @@ type Preferences = {
 };
 
 type Dictation = { text: string; needs_approval: boolean };
+type Review = { summary: string; suggested_limit_minutes: number };
 
 // Whisper auto-detects when no language is sent, which is the right default for
 // anyone who mixes languages mid-sentence. Naming one improves accuracy when
@@ -75,6 +76,7 @@ function App() {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [autostart, setAutostart] = useState(false);
   const [proposal, setProposal] = useState<string | null>(null);
+  const [review, setReview] = useState<Review | 'loading' | null>(null);
 
   const hideTimeoutRef = useRef<number | null>(null);
   const warningTimeoutRef = useRef<number | null>(null);
@@ -198,6 +200,16 @@ function App() {
     setIsProcessing(false);
   }, [proposal]);
 
+  const runReview = useCallback(async () => {
+    setReview('loading');
+    try {
+      setReview(await invoke<Review>('weekly_review'));
+    } catch (err) {
+      setReview(null);
+      setTranscript(`${err}`);
+    }
+  }, []);
+
   const showStats = useCallback(async () => {
     if (panel === 'stats') {
       setPanel('idle');
@@ -205,6 +217,7 @@ function App() {
     }
     setPanel('stats');
     setTotals(null);
+    setReview(null);
     try {
       const rows = await invoke<AppTotal[]>('usage_totals', { hours: STATS_WINDOW_HOURS });
       setTotals(rows);
@@ -436,6 +449,33 @@ function App() {
                 />
               </label>
             </div>
+          ) : panel === 'stats' && review ? (
+            <div className="stats">
+              {review === 'loading' ? (
+                <span className="muted">
+                  Reviewing your week<span className="ellipsis" aria-hidden="true" />
+                </span>
+              ) : (
+                <>
+                  <span className="review__text">{review.summary}</span>
+                  <div className="review__action">
+                    <span className="muted">
+                      Suggests {review.suggested_limit_minutes} min/day
+                    </span>
+                    <button
+                      className="confirm"
+                      onClick={() => {
+                        updateFocus({ daily_limit_minutes: review.suggested_limit_minutes });
+                        setReview(null);
+                        setTranscript(`Limit set to ${review.suggested_limit_minutes} min`);
+                      }}
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           ) : panel === 'stats' ? (
             <div className="stats">
               {totals === null ? (
@@ -483,6 +523,14 @@ function App() {
         </div>
 
         <div className="controls">
+          {panel === 'stats' && !review && (
+            <button className="ghost" title="Review my week" aria-label="Review my week" onClick={runReview}>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 2a10 10 0 1 0 10 10" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+            </button>
+          )}
           {proposal && (
             <>
               <button className="confirm" onClick={approveProposal} title="Run">

@@ -572,6 +572,23 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- weekly review ---------- */
+
+.review__text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.review__action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+  font-size: 11px;
+}
+
 /* ---------- proposed command ---------- */
 
 .proposal {
