@@ -8,9 +8,19 @@
 //! Time while the session is locked is discarded: leaving a video paused on
 //! screen overnight should not read as eight hours of usage.
 
+use crate::focus::{self, FocusSettings, Warning};
 use crate::store::Store;
 use std::sync::{Arc, Mutex};
 use zbus::{connection, interface};
+
+/// Supplies the current focus settings and receives warnings.
+///
+/// Kept as callbacks so the tracker does not depend on Tauri, which is what
+/// lets its logic be exercised in tests.
+pub struct FocusHooks {
+    pub settings: Box<dyn Fn() -> FocusSettings + Send + Sync>,
+    pub on_warning: Box<dyn Fn(Warning) + Send + Sync>,
+}
 
 const KWIN_SERVICE: &str = "org.kde.KWin";
 const KWIN_SCRIPTING_PATH: &str = "/Scripting";
@@ -26,6 +36,21 @@ fn now() -> i64 {
     chrono::Local::now().timestamp()
 }
 
+/// Local midnight, so the daily budget resets when the user's day does rather
+/// than at UTC midnight.
+fn start_of_today() -> i64 {
+    use chrono::{Local, TimeZone};
+
+    let today = Local::now().date_naive();
+    Local
+        .from_local_datetime(&today.and_hms_opt(0, 0, 0).expect("midnight is a valid time"))
+        .earliest()
+        .map(|dt| dt.timestamp())
+        // A daylight-saving jump can leave local midnight nonexistent; falling
+        // back to 24 hours keeps the budget working rather than panicking.
+        .unwrap_or_else(|| now() - 86_400)
+}
+
 /// The interval currently being accumulated.
 struct Current {
     app: String,
@@ -36,6 +61,8 @@ struct Current {
 pub struct Tracker {
     store: Arc<Store>,
     current: Mutex<Option<Current>>,
+    focus: Option<FocusHooks>,
+    last_warned_at: Mutex<Option<i64>>,
 }
 
 impl Tracker {
@@ -43,6 +70,48 @@ impl Tracker {
         Self {
             store,
             current: Mutex::new(None),
+            focus: None,
+            last_warned_at: Mutex::new(None),
+        }
+    }
+
+    pub fn with_focus(mut self, hooks: FocusHooks) -> Self {
+        self.focus = Some(hooks);
+        self
+    }
+
+    /// Checks the new application against the focus budget and, if it is over,
+    /// hands a warning to the hook.
+    ///
+    /// Deliberately runs after the previous interval has been written, so the
+    /// time just spent counts towards the total being tested.
+    fn check_focus(&self, app: &str, now: i64) {
+        let Some(hooks) = &self.focus else {
+            return;
+        };
+        let settings = (hooks.settings)();
+        if !settings.enabled || !settings.is_distraction(app) {
+            return;
+        }
+
+        let start_of_day = start_of_today();
+        let used = match self
+            .store
+            .seconds_matching(&settings.distraction_apps, start_of_day, now)
+        {
+            Ok(used) => used,
+            Err(err) => {
+                eprintln!("lily: could not total distraction time: {err}");
+                return;
+            }
+        };
+
+        let Ok(mut last) = self.last_warned_at.lock() else {
+            return;
+        };
+        if let Some(warning) = focus::evaluate(&settings, app, used, now, *last) {
+            *last = Some(now);
+            (hooks.on_warning)(warning);
         }
     }
 
@@ -66,13 +135,20 @@ impl Tracker {
             }
         }
 
-        if !app.is_empty() {
-            *current = Some(Current {
-                app: app.to_string(),
-                title: title.to_string(),
-                started_at: at,
-            });
+        if app.is_empty() {
+            return;
         }
+
+        *current = Some(Current {
+            app: app.to_string(),
+            title: title.to_string(),
+            started_at: at,
+        });
+        // Released before the focus check, which reads the database and may
+        // call back into the UI.
+        drop(current);
+
+        self.check_focus(app, at);
     }
 
     /// Writes out the interval in progress, for shutdown.
@@ -201,6 +277,42 @@ mod tests {
             store.totals_between(0, i64::MAX).unwrap().is_empty(),
             "an open interval should not be recorded yet"
         );
+    }
+
+    #[test]
+    fn warns_when_a_distraction_passes_the_daily_budget() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let path = std::env::temp_dir().join(format!("lily-focus-test-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = Arc::new(Store::open(&path).expect("open store"));
+
+        // Two hours of prior use today, against a one hour budget.
+        let now = now();
+        store
+            .record("youtube-music", "album", now - 7200, now - 10)
+            .unwrap();
+
+        let warnings = Arc::new(AtomicUsize::new(0));
+        let counter = warnings.clone();
+        let tracker = Tracker::new(store).with_focus(FocusHooks {
+            settings: Box::new(|| FocusSettings {
+                enabled: true,
+                distraction_apps: vec!["youtube".into()],
+                daily_limit_minutes: 60,
+            }),
+            on_warning: Box::new(move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }),
+        });
+
+        tracker.switch_to("youtube-music", "album");
+        assert_eq!(warnings.load(Ordering::SeqCst), 1);
+
+        // A second switch inside the cooldown must stay silent.
+        tracker.switch_to("konsole", "shell");
+        tracker.switch_to("youtube-music", "album");
+        assert_eq!(warnings.load(Ordering::SeqCst), 1, "cooldown should suppress the repeat");
     }
 
     #[test]

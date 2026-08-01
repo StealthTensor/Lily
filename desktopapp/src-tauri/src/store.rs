@@ -69,6 +69,38 @@ impl Store {
             .map_err(|e| e.to_string())
     }
 
+    /// Combined seconds spent in any application matching one of `patterns`,
+    /// between two timestamps.
+    ///
+    /// Matching is done in Rust rather than SQL because the patterns are
+    /// case-insensitive substrings and pushing that into a LIKE chain would
+    /// build a query from user-supplied text.
+    pub fn seconds_matching(
+        &self,
+        patterns: &[String],
+        from: i64,
+        to: i64,
+    ) -> Result<i64, String> {
+        let wanted: Vec<String> = patterns
+            .iter()
+            .map(|p| p.trim().to_lowercase())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Ok(0);
+        }
+
+        Ok(self
+            .totals_between(from, to)?
+            .into_iter()
+            .filter(|total| {
+                let app = total.app.to_lowercase();
+                wanted.iter().any(|pattern| app.contains(pattern))
+            })
+            .map(|total| total.seconds)
+            .sum())
+    }
+
     /// Total seconds per application between two timestamps, busiest first.
     ///
     /// Intervals are clamped to the requested range so an interval straddling

@@ -23,6 +23,8 @@ pub struct Preferences {
     pub enhance_model: String,
     /// Paste the result into the focused window instead of only copying it.
     pub auto_paste: bool,
+    /// Distraction limits. Off until the user opts in.
+    pub focus: crate::focus::FocusSettings,
 }
 
 impl Default for Preferences {
@@ -31,6 +33,7 @@ impl Default for Preferences {
             language: None,
             enhance_model: "llama-3.3-70b-versatile".to_string(),
             auto_paste: true,
+            focus: crate::focus::FocusSettings::default(),
         }
     }
 }
