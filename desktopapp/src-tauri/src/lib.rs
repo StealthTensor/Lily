@@ -12,12 +12,50 @@ mod audio;
 mod groq;
 mod paste;
 mod settings;
+#[cfg(target_os = "linux")]
+mod shortcut;
 
 use settings::Preferences;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Runtime};
 
 static APP_VISIBLE: AtomicBool = AtomicBool::new(true);
+
+/// Delay before telling the frontend it is visible, so the window is mapped
+/// before the CSS transition starts and the overlay does not flicker.
+const SHOW_TRANSITION_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Shows the overlay if hidden, hides it if shown.
+///
+/// Reached from two places: the portal global shortcut, and the single-instance
+/// handler when the binary is launched again. Both need identical behaviour.
+fn toggle_overlay<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Manager;
+
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+
+    if APP_VISIBLE.load(Ordering::SeqCst) {
+        APP_VISIBLE.store(false, Ordering::SeqCst);
+        // The frontend runs the fade-out and then makes the window
+        // click-through; it is not hidden outright here.
+        let _ = window.emit("visibility-change", false);
+        return;
+    }
+
+    APP_VISIBLE.store(true, Ordering::SeqCst);
+    if window.show().is_err() {
+        return;
+    }
+    let _ = window.set_focus();
+
+    let w = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(SHOW_TRANSITION_DELAY);
+        let _ = w.emit("visibility-change", true);
+    });
+}
 
 #[tauri::command]
 fn set_api_key(key: String) -> Result<(), String> {
@@ -122,25 +160,33 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let is_vis = APP_VISIBLE.load(Ordering::SeqCst);
-                if is_vis {
-                    APP_VISIBLE.store(false, Ordering::SeqCst);
-                    window.emit("visibility-change", false).unwrap();
-                } else {
-                    APP_VISIBLE.store(true, Ordering::SeqCst);
-                    window.show().unwrap();
-                    window.set_focus().unwrap();
-                    
-                    let w = window.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                        w.emit("visibility-change", true).unwrap();
-                    });
-                }
-            }
+            toggle_overlay(app);
         }))
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            {
+                // Ask the compositor for a real global shortcut. If the portal
+                // is missing or refuses, the app carries on without one and the
+                // single-instance relaunch path still toggles the overlay.
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let for_callback = handle.clone();
+                    let result = shortcut::listen(move || {
+                        // Window operations must not run on the portal's task.
+                        let app = for_callback.clone();
+                        let on_main = app.clone();
+                        let _ = app.run_on_main_thread(move || toggle_overlay(&on_main));
+                    })
+                    .await;
+
+                    if let Err(err) = result {
+                        eprintln!(
+                            "lily: global shortcut unavailable ({err}). \
+                             Bind a shortcut to the lily binary instead."
+                        );
+                    }
+                });
+            }
             #[cfg(target_os = "linux")]
             {
                 if let Some(window) = app.get_webview_window("main") {

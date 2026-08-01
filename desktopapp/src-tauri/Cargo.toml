@@ -26,7 +26,9 @@ hound = "3.5.1"
 chrono = "0.4.45"
 keyring = "4.1.6"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "multipart", "rustls"] }
-tokio = { version = "1.53.1", features = ["fs", "process", "time"] }
+tokio = { version = "1.53.1", features = ["fs", "macros", "process", "rt-multi-thread", "time"] }
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "global_shortcuts"] }
+futures-util = { version = "0.3.33", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
