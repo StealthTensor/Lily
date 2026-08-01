@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import './App.css';
@@ -93,11 +92,17 @@ function App() {
       // Transcription, /grill and /cmd handling, and cleanup of the recording
       // all happen in Rust so the API key never reaches this process.
       const finalOutput = await invoke<string>('process_recording', { path: savePath });
-
       setTranscript(finalOutput);
-      await writeText(finalOutput);
 
-      setTimeout(() => getCurrentWindow().hide(), RESULT_LINGER_MS);
+      // Rust copies the text and, when auto-paste is available, hides this
+      // window and pastes it. A notice comes back only when pasting was not
+      // possible, in which case the result stays up so it can be pasted by hand.
+      const notice = await invoke<string | null>('deliver_result', { text: finalOutput });
+      if (notice) {
+        setTranscript(`${finalOutput} — ${notice}`);
+      } else {
+        setTimeout(() => getCurrentWindow().hide(), RESULT_LINGER_MS);
+      }
     } catch (err) {
       setTranscript(`${err}`);
     }

@@ -10,6 +10,7 @@ use gtk::prelude::WidgetExt;
 use webkit2gtk::{WebViewExt, PermissionRequestExt};
 mod audio;
 mod groq;
+mod paste;
 mod settings;
 
 use settings::Preferences;
@@ -43,6 +44,39 @@ fn get_preferences<R: Runtime>(app: AppHandle<R>) -> Preferences {
 #[tauri::command]
 fn set_preferences<R: Runtime>(app: AppHandle<R>, prefs: Preferences) -> Result<(), String> {
     settings::save_prefs(&app, &prefs)
+}
+
+/// Puts the finished text on the clipboard and, when auto-paste is enabled,
+/// drops the overlay and pastes it into whatever window had focus before.
+///
+/// Returns a note to show the user when the text was copied but could not be
+/// pasted, so a missing ydotool degrades to "press Ctrl+V" rather than looking
+/// like the app silently did nothing.
+#[tauri::command]
+async fn deliver_result<R: Runtime>(
+    app: AppHandle<R>,
+    window: tauri::WebviewWindow<R>,
+    text: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+
+    app.clipboard()
+        .write_text(text)
+        .map_err(|e| format!("could not copy to clipboard: {e}"))?;
+
+    if !settings::load_prefs(&app).auto_paste {
+        return Ok(None);
+    }
+
+    match paste::availability().await {
+        paste::Availability::Ready(_) => {
+            // The overlay takes keyboard focus, so it has to be out of the way
+            // before the keystroke is sent or it receives its own paste.
+            let _ = window.hide();
+            paste::paste().await.map(|()| None)
+        }
+        other => Ok(other.message().map(str::to_string)),
+    }
 }
 
 /// Transcribes a finished recording and applies /grill or /cmd if the dictation
@@ -81,6 +115,7 @@ pub fn run() {
             get_preferences,
             set_preferences,
             process_recording,
+            deliver_result,
             audio::commands::start_recording,
             audio::commands::stop_recording
         ])
