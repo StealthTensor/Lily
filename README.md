@@ -1,38 +1,60 @@
 # Lily
 
-Unified Omni-Assistant. Tracks cross-platform screentime. Enforces focus goals. Provides voice-driven Wayland teleprompter UI.
+A small bar at the top of a Linux desktop that you talk to: it types what you say, rewrites it, or proposes a command. It also counts how long you use each app and warns you when you go over your own limit. It is for KDE Plasma on Wayland.
 
-## Overview
-AI companion serves two functions. Proactive productivity enforcer. Reactive voice-driven assistant. System tracks cross-platform usage. Manages gamified focus stakes. Delivers clean floating teleprompter UI on Linux Wayland for voice dictation, prompt enhancement, system commands.
+![Lily listening, asking before it runs a command, warning about time spent in Steam, and showing the day's screen time](docs/img/lily.webp)
 
-## Features
+<sub>Lily's real interface with sample data, opened in a browser to take the picture. On the desktop the bar sits over your other windows.</sub>
 
-### Reactive Voice Mode
-Global shortcut summons top-center floating teleprompter UI. User speaks (Telugu/English). System uses vision for screen context. Enhances prompt or asks questions. Auto-pastes result or executes command. Powered by Groq Whisper and LLM.
+## Talk to it
 
-### Proactive Focus Mode
-Runs background usage tracker. Detects distraction (e.g. YouTube during work hours). Triggers aggressive teleprompter UI popup. Plays verbal audio warnings. 
+Press `Ctrl+Alt+Space`, click the microphone, speak, and click again. The text goes to the clipboard, and into the window you were using if `ydotool` is installed. English and Telugu can be picked by hand, or it works out the language itself.
 
-### Weekly Review Engine
-AI initiates text chat weekly. Reviews usage stats. Adjusts app limits. Manages gamification stakes (points/money).
+Start with one of these words to get something else:
 
-### Cross-Platform Tracking
-- Desktop Client: Native Linux Wayland UI.
-- Mobile Client: React Native app tracks mobile screentime. Syncs to central database. Serves as on-the-go voice assistant.
-- Web Extension: Browser-level tracking.
+| Say | What happens |
+|---|---|
+| `/cmd` | Follows your instruction, such as "make this shorter", and gives you the new text |
+| `/grill` | Asks up to three questions about your rough idea, then writes it up |
+| `/run` | Proposes one shell command. Nothing runs until you click Run, and it is stopped after 20 seconds |
+| `/see` | Answers a question about what is on your screen. The desktop asks for permission every time |
 
-## Architecture
+## Focus
 
-System relies on centralized syncing and localized tracking. 
+- **Screen time** per app, for the last 24 hours.
+- **A daily limit** for the apps you list. Over the limit, the bar turns red and tells you, at most every five minutes.
+- **A score:** 10 points for each day under the limit, minus 4 for each day over, and a streak.
+- **A weekly review**, when you ask for it. The AI comments on your week and suggests a new limit, which you can accept.
 
-1. Desktop Client: Tauri / Electron (Wayland). Global shortcut daemon, floating UI, audio/screen capture, app/URL screentime data generation.
-2. Mobile Client: React Native. Mobile tracker daemon, mobile voice UI.
-3. Backend: Supabase. Handles Auth, Database, Sync across clients. Houses AI Weekly Review Engine.
-4. AI API: Groq. Fast Whisper transcription, Vision LLM processing.
+## What leaves your computer
 
-## Tech Stack
-- Desktop: Tauri (React/Vite). Native Wayland support.
-- Mobile: React Native / Expo.
-- Web Extension: Vite, TypeScript.
-- Backend: Supabase.
-- AI: Groq API (Whisper + Llama-3/GPT-4o).
+Speech and text go to [Groq](https://groq.com), which runs the AI models. `/see` also sends a screenshot. The weekly review sends app names and minutes, not window titles.
+
+Screen time, with window titles, stays in a local SQLite file. The Groq key is kept in the system keyring. Recordings are deleted once they are written out.
+
+## Run it
+
+You need Node, Rust, a Groq API key, and the [Tauri packages for Linux](https://v2.tauri.app/start/prerequisites/#linux) plus the development files for GTK Layer Shell and ALSA.
+
+```bash
+cd desktopapp
+npm ci
+npm run tauri dev
+```
+
+The bar asks for your Groq key the first time. To run the tests:
+
+```bash
+npm run build
+cd src-tauri && cargo test --lib
+```
+
+## Limits
+
+- **Unfinished: version 0.1.0, desktop only.** There is no phone app and no syncing. `web extension/` is an empty starter project. The three `blueprint` files are early plans, and much of what they describe was never built.
+- **It sees apps, not websites.** YouTube in a browser tab counts as the browser.
+- **Screen time needs KDE Plasma**, because it runs a small script inside KDE's window manager. If your desktop doesn't give Lily the shortcut, set one yourself that starts Lily again. That shows or hides the bar.
+
+## Licence
+
+GPL-3.0. See [`LICENSE`](LICENSE).
